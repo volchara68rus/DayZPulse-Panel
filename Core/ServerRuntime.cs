@@ -27,6 +27,21 @@ public sealed class ServerRuntime
         Backups = new BackupManager(
             loggerFactory.CreateLogger<BackupManager>(), profile, Supervisor);
 
+        // Автосохранение мира перед запуском/перезапуском: делается, пока
+        // сервер остановлен. Ошибку не валим — просто пишем в консоль сервера.
+        Supervisor.PrepareForStart = async ct =>
+        {
+            if (!Profile.Backups.WorldBackupOnStart)
+            {
+                return;
+            }
+
+            var result = await Backups.CreateWorldBackupAsync(ct);
+            Supervisor.AddSystemLine(result.Success
+                ? $"Автосохранение мира: {result.FileName}."
+                : "Автосохранение мира не выполнено: " + result.Message);
+        };
+
         AdminLogs = new AdminLogService(
             loggerFactory.CreateLogger<AdminLogService>(), settings, profile, Tracker);
 

@@ -433,6 +433,12 @@ public sealed class BackupSettings
 
     /// <summary>Сколько копий сохранения мира хранить.</summary>
     public int WorldRetentionCount { get; set; } = 10;
+
+    /// <summary>
+    /// Сохранять мир автоматически перед запуском и перезапуском сервера
+    /// (копия делается, пока сервер остановлен, — до старта).
+    /// </summary>
+    public bool WorldBackupOnStart { get; set; }
 }
 
 /// <summary>Настройки бэкапов и хранения логов сервера.</summary>

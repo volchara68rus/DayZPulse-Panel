@@ -58,6 +58,7 @@ public static class AppBootstrap
             options.ShutdownTimeout = TimeSpan.FromSeconds(3);
         });
         builder.Services.AddSingleton<SteamCmdService>();
+        builder.Services.AddSingleton<SteamUpdateService>();
         builder.Services.AddSingleton<SteamCmdInstaller>();
 
         // ------------------------------------------- серверы и трекер (мультисервер)

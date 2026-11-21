@@ -452,7 +452,12 @@ public sealed class PanelUpdateService
             }
 
             Directory.CreateDirectory(Path.GetDirectoryName(dst)!);
-            File.Copy(src, dst, overwrite: true);
+
+            // Пишем через временный файл и подменяем: статика отдаётся с диска
+            // на каждый запрос, и «половина» css/js не должна попасть браузеру.
+            var tmp = dst + ".tmp-" + Guid.NewGuid().ToString("n");
+            File.Copy(src, tmp, overwrite: true);
+            File.Move(tmp, dst, overwrite: true);
         }
     }
 

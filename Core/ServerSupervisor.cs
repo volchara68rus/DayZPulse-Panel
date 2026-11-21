@@ -49,6 +49,13 @@ public sealed class ServerSupervisor
     public event EventHandler<ServerOutputEventArgs>? Output;
     public event EventHandler<ServerStateChangedEventArgs>? StateChanged;
 
+    /// <summary>
+    /// Вызывается перед запуском процесса сервера, пока сервер ещё остановлен
+    /// (например, чтобы сохранить мир). Обработчик может быть асинхронным:
+    /// запуск ждёт его завершения.
+    /// </summary>
+    public Func<CancellationToken, Task>? PrepareForStart;
+
     public string Id => _profile.Id;
     public string Name => string.IsNullOrWhiteSpace(_profile.Name) ? _profile.Id : _profile.Name;
 
@@ -234,6 +241,20 @@ public sealed class ServerSupervisor
             // Каждый запуск — с чистыми логами: существующие логи упаковываем
             // в zip, переносим в резервные копии и удаляем исходники.
             ArchiveLogsBeforeStart(profile);
+
+            // Внешняя подготовка (например, автосохранение мира): сервер ещё
+            // остановлен, файлы сохранения не заняты — момент подходящий.
+            if (PrepareForStart is { } prepare)
+            {
+                try
+                {
+                    await prepare(cancellationToken);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "[{Server}] Ошибка подготовки к запуску.", Name);
+                }
+            }
 
             var executable = ResolveExecutable(options);
             var commandLine = BuildArguments(options, executable, workingDirectory);
@@ -765,7 +786,8 @@ public sealed class ServerSupervisor
 
     public void ClearConsole() => _buffer.Clear();
 
-    private void AddSystemLine(string text, bool ownerOnly = false)
+    /// <summary>Пишет системную строку в консоль сервера (и в его журнал).</summary>
+    public void AddSystemLine(string text, bool ownerOnly = false)
     {
         var line = _buffer.Add("sys", text, ownerOnly);
         AppendToLogFile(line);

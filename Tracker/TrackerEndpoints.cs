@@ -1440,6 +1440,38 @@ public static class TrackerEndpoints
             return Results.Ok(new { ok = true });
         });
 
+        // Проверка обновлений сервера DayZ и модов из Workshop.
+        api.MapGet("/servers/{serverId}/updates", async (string serverId, bool? force,
+            ServerRegistry registry, DayZPulse.Steam.SteamUpdateService updates, CancellationToken ct) =>
+        {
+            var runtime = Require(registry, serverId);
+            var info = await updates.CheckAsync(runtime.Profile, force == true, ct);
+
+            return Results.Ok(new
+            {
+                checkedAt = info.CheckedAt,
+                serverCheckFailed = info.ServerCheckFailed,
+                server = new
+                {
+                    @checked = info.Server.Checked,
+                    updateAvailable = info.Server.UpdateAvailable,
+                    localBuild = info.Server.LocalBuild,
+                    remoteBuild = info.Server.RemoteBuild,
+                    remoteUpdated = info.Server.RemoteUpdated
+                },
+                mods = info.Mods.Select(m => new
+                {
+                    m.Id,
+                    m.WorkshopId,
+                    m.Name,
+                    installedAt = m.UpdatedAt,
+                    updateAvailable = m.UpdateAvailable
+                }),
+                anyAvailable = info.AnyAvailable,
+                modsAvailable = info.ModsAvailable
+            });
+        });
+
         // Установить/обновить все моды из Workshop, отмеченные автообновлением.
         api.MapPost("/servers/{serverId}/mods/install", async (string serverId, ModInstallRequest? request,
             ServerRegistry registry, SettingsStore settings, ModManager mods, AuditLog audit, HttpContext ctx) =>

@@ -416,6 +416,9 @@ function renderServerCards() {
         inner.appendChild(foot);
         card.appendChild(inner);
         wrap.appendChild(card);
+
+        // Проставляем известные обновления на уже нарисованную карточку.
+        applyServerUpdate(card, item.id);
     }
 
     // карточка добавления
@@ -1365,6 +1368,128 @@ async function downloadServer(item, card) {
         if (note) note.textContent = 'Ошибка: ' + error.message;
         toast('Сервер не скачан', error.message, 'error', 9000);
     }
+}
+
+/* ============================================ обновления сервера и модов */
+
+// Результаты проверки обновлений по id сервера: { server, mods, ... }.
+const serverUpdates = new Map();
+// Чтобы не спамить тостами об одном и том же обновлении.
+const notifiedUpdates = new Set();
+
+/**
+ * Проверяет обновления сервера и модов для всех серверов и показывает
+ * найденное: метку и кнопку «Обновить» на карточке, тост с подробностями.
+ */
+async function checkServerUpdates(force = false) {
+    for (const item of servers) {
+        try {
+            const data = await api(`/servers/${encodeURIComponent(item.id)}/updates${force ? '?force=true' : ''}`);
+            serverUpdates.set(item.id, data);
+
+            const card = document.querySelector(`.srv-card[data-server-id="${item.id}"]`);
+            if (card) applyServerUpdate(card, item.id);
+
+            notifyUpdate(item, data);
+        } catch {
+            // Проверка обновлений — не критична.
+        }
+    }
+}
+
+/** Рисует на карточке метку и кнопку обновления, если оно есть. */
+function applyServerUpdate(card, serverId) {
+    if (!card) return;
+    const data = serverUpdates.get(serverId);
+
+    let box = card.querySelector('.srv-update');
+    const available = data && data.anyAvailable;
+
+    if (!available) {
+        box?.remove();
+        return;
+    }
+
+    const parts = [];
+    if (data.server?.updateAvailable) parts.push('сервер DayZ');
+    if (data.modsAvailable > 0) parts.push(`модов: ${data.modsAvailable}`);
+    const label = parts.join(' · ');
+
+    if (!box) {
+        box = document.createElement('div');
+        box.className = 'srv-update';
+        const inner = card.querySelector('.inner');
+        const foot = inner?.querySelector('.foot');
+        inner?.insertBefore(box, foot ?? null);
+    }
+
+    clearChildren(box);
+
+    const textNode = document.createElement('span');
+    textNode.className = 'srv-update-text';
+    textNode.textContent = '⬆ Обновление: ' + label;
+
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn primary sm';
+    button.textContent = 'Обновить';
+    button.addEventListener('click', (event) => {
+        event.stopPropagation();
+        updateServerItem(serverId, button);
+    });
+
+    box.appendChild(textNode);
+    box.appendChild(button);
+}
+
+/** Обновляет сервер DayZ и моды в один клик. */
+async function updateServerItem(serverId, button) {
+    const item = server(serverId);
+    if (!item) return;
+
+    if (button) { button.disabled = true; button.textContent = 'Обновление…'; }
+
+    if (currentServerId !== serverId) {
+        await selectServer(serverId);
+    }
+
+    try {
+        // Моды из Workshop — в один вызов (сервер скачает их сам).
+        await api(sp('/mods/install'), { method: 'POST', body: {} }).catch(() => {});
+
+        // Сервер DayZ: app_update у SteamCMD обновляет и докачивает разницу.
+        await api('/steam/server/install', { method: 'POST', body: { serverId } });
+
+        toast('Обновление началось', `«${item.name}»: сервер и моды обновляются в фоне.`, 'info', 7000);
+    } catch (error) {
+        toast('Не удалось обновить', error.message, 'error', 9000);
+        if (button) { button.disabled = false; button.textContent = 'Обновить'; }
+    }
+}
+
+/** Показывает тост один раз на найденное обновление. */
+function notifyUpdate(item, data) {
+    if (!data?.anyAvailable) {
+        notifiedUpdates.delete(item.id);
+        return;
+    }
+
+    const signature = `${item.id}:${data.server?.remoteBuild ?? ''}:${data.modsAvailable}`;
+    if (notifiedUpdates.has(signature)) {
+        return;
+    }
+    notifiedUpdates.add(signature);
+
+    const lines = [];
+    if (data.server?.updateAvailable) {
+        lines.push(`сервер DayZ: ${data.server.localBuild ?? '?'} → ${data.server.remoteBuild ?? '?'}`);
+    }
+    if (data.modsAvailable > 0) {
+        const names = (data.mods ?? []).filter((m) => m.updateAvailable).map((m) => m.name).slice(0, 3);
+        lines.push(`моды: ${data.modsAvailable}` + (names.length ? ` (${names.join(', ')}${data.modsAvailable > 3 ? '…' : ''})` : ''));
+    }
+
+    toast(`Доступно обновление — «${item.name}»`, lines.join(' · '), 'info', 12000);
 }
 
 /* ============================================================ утилиты */
@@ -4015,6 +4140,7 @@ async function loadBackupSettings() {
         $('setIncludes').value = (backups.includes ?? []).join('\n');
         $('setExcludes').value = (backups.excludePatterns ?? []).join('\n');
         $('setStopForBackup').checked = !!backups.stopServerDuringBackup;
+        $('setWorldOnStart').checked = !!backups.worldBackupOnStart;
     } catch (error) {
         toast('Не удалось загрузить настройки копий', error.message, 'error');
     }
@@ -4028,6 +4154,7 @@ async function saveBackupSettings() {
         backups.retentionCount = Number($('setRetention').value);
         backups.compressionLevel = $('setCompression').value;
         backups.stopServerDuringBackup = $('setStopForBackup').checked;
+        backups.worldBackupOnStart = $('setWorldOnStart').checked;
         backups.includes = $('setIncludes').value.split('\n').map((v) => v.trim()).filter(Boolean);
         backups.excludePatterns = $('setExcludes').value.split('\n').map((v) => v.trim()).filter(Boolean);
 
@@ -5231,6 +5358,10 @@ async function runInit() {
     // Изменения приходят по каналу событий, поэтому частый опрос не нужен.
     setInterval(loadHost, 30000);
     setInterval(() => { if (currentView === 'service') loadService(); }, 10000);
+
+    // Проверка обновлений сервера и модов: при старте и раз в 30 минут.
+    checkServerUpdates();
+    setInterval(checkServerUpdates, 30 * 60 * 1000);
     setInterval(() => {
         if (currentView === 'chat') Players.loadChat();
         if (currentView === 'anticheat') Players.loadViolations();
