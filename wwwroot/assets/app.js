@@ -1120,7 +1120,7 @@ function loadCurrentView() {
         }
     }
     if (name === 'schedule') loadSchedule();
-    if (name === 'service') { loadService(); loadApplicationInfo(); loadPanelUpdate(); }
+    if (name === 'service') { loadService(); loadApplicationInfo(); loadPanelUpdate(); loadPaths(); }
     if (name === 'settings') loadSettings();
     if (name === 'security') { loadSecurity(); loadAudit(); }
     if (name === 'players') { Players.start(); Players.loadConfig(); Players.loadDatabase(); if (typeof Loadouts !== 'undefined') Loadouts.load(); }
@@ -3984,22 +3984,63 @@ async function deleteWorldBackup(fileName) {
     }
 }
 
-// Переключение вкладок «Данные сервера» / «Сохранение мира».
+// Переключение вкладок «Данные сервера» / «Сохранение мира» / «Настройки копий».
 document.querySelectorAll('#backupTabs .subtab').forEach((tab) => {
     tab.addEventListener('click', () => {
         document.querySelectorAll('#backupTabs .subtab')
             .forEach((t) => t.classList.toggle('active', t === tab));
 
-        const world = tab.dataset.backupTab === 'world';
-        $('backup-tab-server')?.classList.toggle('hidden', world);
-        $('backup-tab-world')?.classList.toggle('hidden', !world);
+        const which = tab.dataset.backupTab;
+        $('backup-tab-server')?.classList.toggle('hidden', which !== 'server');
+        $('backup-tab-world')?.classList.toggle('hidden', which !== 'world');
+        $('backup-tab-settings')?.classList.toggle('hidden', which !== 'settings');
 
-        if (world) loadWorldBackups();
+        if (which === 'world') loadWorldBackups();
+        if (which === 'settings') loadBackupSettings();
     });
 });
 
 $('btnCreateWorldBackup')?.addEventListener('click', createWorldBackup);
 $('btnReloadWorldBackups')?.addEventListener('click', loadWorldBackups);
+
+/** Загружает настройки резервного копирования сервера. */
+async function loadBackupSettings() {
+    try {
+        const serverData = await api(sp('/settings'));
+        const backups = serverData.backups ?? {};
+
+        $('setRetention').value = backups.retentionCount ?? 10;
+        fillSelect('setCompression', ['Fastest', 'Optimal', 'SmallestSize', 'NoCompression'],
+            backups.compressionLevel ?? 'Fastest');
+        $('setIncludes').value = (backups.includes ?? []).join('\n');
+        $('setExcludes').value = (backups.excludePatterns ?? []).join('\n');
+        $('setStopForBackup').checked = !!backups.stopServerDuringBackup;
+    } catch (error) {
+        toast('Не удалось загрузить настройки копий', error.message, 'error');
+    }
+}
+
+async function saveBackupSettings() {
+    try {
+        const serverData = await api(sp('/settings'));
+        const backups = structuredClone(serverData.backups ?? {});
+
+        backups.retentionCount = Number($('setRetention').value);
+        backups.compressionLevel = $('setCompression').value;
+        backups.stopServerDuringBackup = $('setStopForBackup').checked;
+        backups.includes = $('setIncludes').value.split('\n').map((v) => v.trim()).filter(Boolean);
+        backups.excludePatterns = $('setExcludes').value.split('\n').map((v) => v.trim()).filter(Boolean);
+
+        await api(sp('/settings'), { method: 'PUT', body: { backups } });
+        toast('Настройки копий сохранены', '', 'info');
+        loadBackupSettings();
+    } catch (error) {
+        toast('Не удалось сохранить', error.message, 'error');
+    }
+}
+
+$('btnSaveBackupSettings')?.addEventListener('click', saveBackupSettings);
+$('btnReloadBackupSettings')?.addEventListener('click', loadBackupSettings);
 
 /* ============================================================ расписание */
 
@@ -4203,7 +4244,6 @@ async function loadService() {
 async function loadApplicationInfo() {
     try {
         const data = await api('/system/info');
-        const paths = $('pathsInfo');
         const host = data.host;
 
         if (currentView === 'security') return;
@@ -4220,6 +4260,41 @@ async function loadApplicationInfo() {
         // Не критично.
     }
 }
+
+/** Пути сервера и панели (карточка «Пути» на странице службы). */
+async function loadPaths() {
+    const paths = $('pathsInfo');
+    if (!paths || !currentServerId) return;
+
+    try {
+        const serverData = await api(sp('/settings'));
+
+        clearChildren(paths);
+        const entries = [
+            ['Базовая папка сервера', serverData.paths.baseDirectory],
+            ['Рабочий каталог', serverData.paths.workingDirectory],
+            ['Исполняемый файл', serverData.paths.executable],
+            ['Профили мода', serverData.paths.profiles],
+            ['Резервные копии сервера', serverData.paths.backups],
+            ['Каталог данных панели', serverData.paths.dataDirectory],
+            ['Файл настроек', serverData.paths.settingsFile]
+        ];
+
+        for (const [key, value] of entries) {
+            const dt = document.createElement('dt');
+            dt.textContent = key;
+            const dd = document.createElement('dd');
+            dd.className = 'mono';
+            dd.textContent = value ?? '—';
+            paths.appendChild(dt);
+            paths.appendChild(dd);
+        }
+    } catch {
+        // Не критично.
+    }
+}
+
+$('pathsReload')?.addEventListener('click', loadPaths);
 
 async function serviceAction(action, label) {
     try {
@@ -4648,13 +4723,6 @@ async function loadSettings() {
         $('setAllowRemote').checked = !!global.web.allowRemote;
         $('setOpenBrowser').checked = !!global.web.openBrowserOnStart;
 
-        $('setRetention').value = serverData.backups.retentionCount;
-        fillSelect('setCompression', ['Fastest', 'Optimal', 'SmallestSize', 'NoCompression'], serverData.backups.compressionLevel);
-        $('setIncludes').value = (serverData.backups.includes ?? []).join('\n');
-        $('setExcludes').value = (serverData.backups.excludePatterns ?? []).join('\n');
-        $('setBackupEnabled').checked = !!serverData.backups.enabled;
-        $('setStopForBackup').checked = !!serverData.backups.stopServerDuringBackup;
-
         $('setConsoleLines').value = global.logging.maxConsoleLines;
         fillSelect('setLogLevel', ['Debug', 'Information', 'Warning', 'Error'], global.logging.minimumLevel);
         $('setLogRetention').value = global.logging.logRetentionDays;
@@ -4663,9 +4731,6 @@ async function loadSettings() {
 
         $('setEnvVars').value = Object.entries(s.environmentVariables ?? {})
             .map(([k, v]) => `${k}=${v}`).join('\n');
-
-        $('setConfigFiles').value = (serverData.configFiles ?? [])
-            .map((c) => [c.name, c.path, c.description ?? ''].join('|')).join('\n');
 
         try {
             const autostart = await api('/system/autostart');
@@ -4710,28 +4775,6 @@ async function loadSettings() {
         } catch {
             setText('steamServerHint', 'не удалось получить состояние');
         }
-
-        const paths = $('pathsInfo');
-        clearChildren(paths);
-        const entries = [
-            ['Базовая папка сервера', serverData.paths.baseDirectory],
-            ['Рабочий каталог', serverData.paths.workingDirectory],
-            ['Исполняемый файл', serverData.paths.executable],
-            ['Профили мода', serverData.paths.profiles],
-            ['Резервные копии сервера', serverData.paths.backups],
-            ['Каталог данных панели', serverData.paths.dataDirectory],
-            ['Файл настроек', serverData.paths.settingsFile]
-        ];
-
-        for (const [key, value] of entries) {
-            const dt = document.createElement('dt');
-            dt.textContent = key;
-            const dd = document.createElement('dd');
-            dd.className = 'mono';
-            dd.textContent = value ?? '—';
-            paths.appendChild(dt);
-            paths.appendChild(dd);
-        }
     } catch (error) {
         toast('Не удалось загрузить настройки', error.message, 'error');
     }
@@ -4771,22 +4814,9 @@ function collectServerSettings() {
     return base;
 }
 
-function collectConfigFiles() {
-    const result = [];
-    for (const line of $('setConfigFiles').value.split('\n')) {
-        const trimmed = line.trim();
-        if (!trimmed) continue;
-        const parts = trimmed.split('|').map((p) => p.trim());
-        if (parts.length < 2 || !parts[0] || !parts[1]) continue;
-        result.push({ name: parts[0], path: parts[1], description: parts[2] ?? '', editable: true, readOnly: false });
-    }
-    return result;
-}
-
 async function saveAllSettings() {
     if (!loadedSettings) return;
 
-    const serverData = loadedSettings.server;
     const global = loadedSettings.global;
 
     const web = structuredClone(global.web);
@@ -4804,15 +4834,7 @@ async function saveAllSettings() {
     logging.logRetentionDays = Number($('setLogRetention').value);
     logging.writeServerLogFile = $('setWriteServerLog').checked;
 
-    const backups = structuredClone(serverData.backups);
-    backups.enabled = $('setBackupEnabled').checked;
-    backups.retentionCount = Number($('setRetention').value);
-    backups.compressionLevel = $('setCompression').value;
-    backups.stopServerDuringBackup = $('setStopForBackup').checked;
-    backups.includes = $('setIncludes').value.split('\n').map((v) => v.trim()).filter(Boolean);
-    backups.excludePatterns = $('setExcludes').value.split('\n').map((v) => v.trim()).filter(Boolean);
-
-    // Настройки конкретного сервера.
+    // Настройки конкретного сервера (профиль и параметры запуска).
     await api(sp('/settings'), {
         method: 'PUT',
         body: {
@@ -4821,9 +4843,7 @@ async function saveAllSettings() {
                 enabled: true,
                 color: $('setServerColor').value
             },
-            server: collectServerSettings(),
-            backups,
-            configFiles: collectConfigFiles()
+            server: collectServerSettings()
         }
     });
 

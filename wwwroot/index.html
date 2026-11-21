@@ -1015,6 +1015,7 @@
       <div class="subnav" id="backupTabs" style="margin-bottom:14px">
         <button class="subtab active" data-backup-tab="server" type="button">Данные сервера</button>
         <button class="subtab" data-backup-tab="world" type="button">Сохранение мира</button>
+        <button class="subtab" data-backup-tab="settings" type="button">Настройки копий</button>
       </div>
 
       <div class="card" id="backup-tab-server">
@@ -1055,6 +1056,41 @@
           <thead><tr><th>Файл</th><th>Размер</th><th>Создана</th><th></th></tr></thead>
           <tbody id="worldBackupRows"></tbody>
         </table>
+      </div>
+
+      <!-- Настройки копий: сюда перенесены из «Настроек» (это про копии). -->
+      <div class="card hidden" id="backup-tab-settings">
+        <h2><span class="ic">⚙</span>Настройки резервного копирования</h2>
+        <div class="form-grid">
+          <div class="field">
+            <label for="setRetention">Хранить копий</label>
+            <input type="number" id="setRetention" min="1" max="500">
+          </div>
+          <div class="field">
+            <label for="setCompression">Уровень сжатия</label>
+            <select id="setCompression">
+              <option value="Fastest">Fastest</option>
+              <option value="Optimal">Optimal</option>
+              <option value="SmallestSize">SmallestSize</option>
+              <option value="NoCompression">Без сжатия</option>
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <label for="setIncludes">Что включать (по одному пути на строку)</label>
+          <textarea id="setIncludes" class="small-area" spellcheck="false"></textarea>
+        </div>
+        <div class="field">
+          <label for="setExcludes">Исключения (маски, по одной на строку)</label>
+          <textarea id="setExcludes" class="small-area" spellcheck="false"></textarea>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:10px;margin:16px 0">
+          <label class="check"><input type="checkbox" id="setStopForBackup"> Останавливать сервер на время копии</label>
+        </div>
+        <div class="row end">
+          <button class="btn ghost" id="btnReloadBackupSettings" type="button">Сбросить</button>
+          <button class="btn primary" id="btnSaveBackupSettings" type="button">Сохранить</button>
+        </div>
       </div>
     </section>
 
@@ -1110,6 +1146,15 @@
         </div>
       </div>
 
+      <div class="card" style="margin-top:16px">
+        <div class="qc-head">
+          <h2><span class="ic">📁</span>Пути</h2>
+          <button class="btn ghost sm" id="pathsReload" type="button">Обновить</button>
+        </div>
+        <div class="help" style="margin-bottom:10px">Расположение файлов сервера и панели.</div>
+        <dl class="kv" id="pathsInfo"></dl>
+      </div>
+
       <!-- Обновление самой панели (исполняемые файлы) — по изменённым файлам,
            без установщика. Требует перезапуска, т.к. подменяются exe/dll. -->
       <div class="card" style="margin-top:16px">
@@ -1155,8 +1200,6 @@
           <button class="subtab active" data-panel="web" type="button">Панель</button>
           <button class="subtab" data-panel="logs" type="button">Логи</button>
           <button class="subtab" data-panel="steam" type="button">Steam</button>
-          <button class="subtab" data-panel="backups" type="button">Резервные копии</button>
-          <button class="subtab" data-panel="files" type="button">Файлы и пути</button>
         </div>
 
         <!-- Панель: порт, адрес, доступ, сессия, автозапуск. -->
@@ -1258,47 +1301,6 @@
             Сервер DayZ доступен только аккаунту, владеющему игрой. Он скачается
             в папку выбранного сервера.
           </div>
-        </div>
-
-        <!-- копии -->
-        <div class="panel hidden" id="panel-backups">
-          <div class="form-grid">
-            <div class="field">
-              <label for="setRetention">Хранить копий</label>
-              <input type="number" id="setRetention" min="1" max="500">
-            </div>
-            <div class="field">
-              <label for="setCompression">Уровень сжатия</label>
-              <select id="setCompression">
-                <option value="Fastest">Fastest</option>
-                <option value="Optimal">Optimal</option>
-                <option value="SmallestSize">SmallestSize</option>
-                <option value="NoCompression">Без сжатия</option>
-              </select>
-            </div>
-          </div>
-          <div class="field">
-            <label for="setIncludes">Что включать (по одному пути на строку)</label>
-            <textarea id="setIncludes" class="small-area" spellcheck="false"></textarea>
-          </div>
-          <div class="field">
-            <label for="setExcludes">Исключения (маски, по одной на строку)</label>
-            <textarea id="setExcludes" class="small-area" spellcheck="false"></textarea>
-          </div>
-          <div style="display:flex;flex-direction:column;gap:10px;margin:16px 0">
-            <label class="check"><input type="checkbox" id="setBackupEnabled"> Включить резервное копирование</label>
-            <label class="check"><input type="checkbox" id="setStopForBackup"> Останавливать сервер на время копии</label>
-          </div>
-        </div>
-
-        <!-- файлы и пути -->
-        <div class="panel hidden" id="panel-files">
-          <div class="field">
-            <label for="setConfigFiles">Файлы конфигурации (имя|путь|описание, по одному на строку)</label>
-            <textarea id="setConfigFiles" class="small-area" spellcheck="false" style="min-height:110px"></textarea>
-            <div class="help">Эти файлы открываются в разделе «Конфигурация».</div>
-          </div>
-          <dl class="kv" id="pathsInfo"></dl>
         </div>
 
         <!-- Общий подвал: сохранение/отмена доступны со всех вкладок. -->
