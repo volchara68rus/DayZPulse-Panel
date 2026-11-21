@@ -4570,9 +4570,6 @@ async function restartApplication() {
 }
 
 $('btnRestartApp').addEventListener('click', () => {
-    askConfirm('Перезапустить приложение DayZPulse?', restartApplication, 'Перезапустить');
-});
-$('btnRestartApp2').addEventListener('click', () => {
     askConfirm('Перезапустить приложение DayZPulse? Изменения веб-сервера применятся после перезапуска.', restartApplication, 'Перезапустить');
 });
 

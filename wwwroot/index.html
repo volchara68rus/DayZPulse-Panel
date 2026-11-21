@@ -1152,13 +1152,14 @@
         <h2><span class="ic">☰</span>Настройки</h2>
 
         <div class="subnav" id="settingsSubnav">
-          <button class="subtab active" data-panel="web" type="button">Веб-интерфейс</button>
+          <button class="subtab active" data-panel="web" type="button">Панель</button>
+          <button class="subtab" data-panel="logs" type="button">Логи</button>
+          <button class="subtab" data-panel="steam" type="button">Steam</button>
           <button class="subtab" data-panel="backups" type="button">Резервные копии</button>
           <button class="subtab" data-panel="files" type="button">Файлы и пути</button>
-          <button class="subtab" data-panel="advanced" type="button">Дополнительно</button>
         </div>
 
-        <!-- веб -->
+        <!-- Панель: порт, адрес, доступ, сессия, автозапуск. -->
         <div class="panel" id="panel-web">
           <div class="form-grid">
             <div class="field">
@@ -1169,21 +1170,93 @@
               <label for="setBind">Адрес прослушивания</label>
               <input type="text" id="setBind" spellcheck="false" placeholder="127.0.0.1">
             </div>
+            <div class="field">
+              <label for="setSessionHours">Время жизни сессии, ч</label>
+              <input type="number" id="setSessionHours" min="1" max="720">
+            </div>
           </div>
           <div style="display:flex;flex-direction:column;gap:10px;margin:16px 0">
             <label class="check"><input type="checkbox" id="setAllowRemote"> Разрешить доступ из локальной сети</label>
             <label class="check"><input type="checkbox" id="setOpenBrowser"> Открывать браузер при старте панели</label>
+            <label class="check"><input type="checkbox" id="setAutostart"> Автозапуск панели при входе в Windows</label>
           </div>
           <div class="help" style="margin-bottom:12px">
             Доступ из локальной сети открывает панель на этом компьютере по адресу в сети.
             Панель передаёт данные без шифрования, поэтому для доступа извне
             сети используйте защищённый туннель (HTTPS) или VPN.
           </div>
-          <div class="auth-alert" id="remoteAccessWarning" style="background:#2c2410;border-color:#4a3c1a;color:#e9c46a">
-            Смена порта или адреса применится только после перезапуска приложения.
+        </div>
+
+        <!-- Логи и консоль. -->
+        <div class="panel hidden" id="panel-logs">
+          <div class="form-grid">
+            <div class="field">
+              <label for="setConsoleLines">Строк в буфере консоли</label>
+              <input type="number" id="setConsoleLines" min="100" max="200000">
+            </div>
+            <div class="field">
+              <label for="setLogLevel">Уровень журнала</label>
+              <select id="setLogLevel">
+                <option value="Debug">Debug</option>
+                <option value="Information">Information</option>
+                <option value="Warning">Warning</option>
+                <option value="Error">Error</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="setLogRetention">Хранить журналы, дней</label>
+              <input type="number" id="setLogRetention" min="1" max="365">
+            </div>
           </div>
-          <div class="row" style="margin-top:14px">
-            <button class="btn" id="btnRestartApp2" type="button">Перезапустить приложение</button>
+          <div style="display:flex;flex-direction:column;gap:10px;margin:16px 0">
+            <label class="check"><input type="checkbox" id="setWriteServerLog"> Писать лог сервера в файл</label>
+          </div>
+        </div>
+
+        <!-- Steam: вход, SteamCMD, загрузка сервера. -->
+        <div class="panel hidden" id="panel-steam">
+          <div class="row between">
+            <div>
+              <b style="font-size:13.5px">Аккаунт Steam</b>
+              <div class="help" id="steamSettingsHint">проверка…</div>
+            </div>
+            <span class="row" style="gap:8px">
+              <button class="btn" id="btnSteamLogin" type="button">Войти в Steam</button>
+              <button class="btn" id="btnSteamLogout" type="button">Выйти из Steam</button>
+            </span>
+          </div>
+
+          <div class="row" style="gap:10px;align-items:stretch;margin-top:12px">
+            <label style="flex:1">
+              <span class="help" style="display:block;margin-bottom:4px">Каталог SteamCMD (рядом с панелью)</span>
+              <input type="text" id="setSteamDir" spellcheck="false" readonly>
+            </label>
+            <button class="btn" id="btnSteamInstall" type="button" style="white-space:nowrap;align-self:flex-end">Установить SteamCMD</button>
+          </div>
+
+          <div class="help">
+            SteamCMD хранится рядом с панелью и общий для всех серверов.
+            Выход сбрасывает сессию: при следующем входе потребуется код Steam Guard.
+          </div>
+
+          <!-- Загрузка сервера DayZ: нужен вход в Steam и папка сервера. -->
+          <div class="row between" style="margin-top:14px;border-top:1px solid var(--line);padding-top:14px">
+            <div>
+              <b style="font-size:13.5px">Сервер DayZ</b>
+              <div class="help" id="steamServerHint">проверка…</div>
+            </div>
+            <button class="btn primary" id="btnSteamServerInstall" type="button">Скачать сервер</button>
+          </div>
+          <div class="node-progress hidden" id="steamServerBar" style="margin-top:10px">
+            <div class="node-progress-head">
+              <span class="node-progress-phase" id="steamServerBarLabel">подготовка</span>
+              <span class="node-progress-value" id="steamServerBarValue">0%</span>
+            </div>
+            <div class="node-progress-rail"><i id="steamServerBarFill" style="width:0%"></i></div>
+          </div>
+          <div class="help">
+            Сервер DayZ доступен только аккаунту, владеющему игрой. Он скачается
+            в папку выбранного сервера.
           </div>
         </div>
 
@@ -1223,93 +1296,15 @@
           <div class="field">
             <label for="setConfigFiles">Файлы конфигурации (имя|путь|описание, по одному на строку)</label>
             <textarea id="setConfigFiles" class="small-area" spellcheck="false" style="min-height:110px"></textarea>
+            <div class="help">Эти файлы открываются в разделе «Конфигурация».</div>
           </div>
           <dl class="kv" id="pathsInfo"></dl>
         </div>
 
-        <!-- дополнительно -->
-        <div class="panel hidden" id="panel-advanced">
-          <div class="form-grid">
-            <div class="field">
-              <label for="setConsoleLines">Строк в буфере консоли</label>
-              <input type="number" id="setConsoleLines" min="100" max="200000">
-            </div>
-            <div class="field">
-              <label for="setLogLevel">Уровень журнала</label>
-              <select id="setLogLevel">
-                <option value="Debug">Debug</option>
-                <option value="Information">Information</option>
-                <option value="Warning">Warning</option>
-                <option value="Error">Error</option>
-              </select>
-            </div>
-            <div class="field">
-              <label for="setLogRetention">Хранить журналы, дней</label>
-              <input type="number" id="setLogRetention" min="1" max="365">
-            </div>
-            <div class="field">
-              <label for="setSessionHours">Время жизни сессии, ч</label>
-              <input type="number" id="setSessionHours" min="1" max="720">
-            </div>
-          </div>
-
-          <div class="field" style="border-top:1px solid var(--line);padding-top:16px">
-            <div class="row between">
-              <div>
-                <b style="font-size:13.5px">Steam</b>
-                <div class="help" id="steamSettingsHint">проверка…</div>
-              </div>
-              <span class="row" style="gap:8px">
-                <button class="btn" id="btnSteamLogin" type="button">Войти в Steam</button>
-                <button class="btn" id="btnSteamLogout" type="button">Выйти из Steam</button>
-              </span>
-            </div>
-
-            <div class="row" style="gap:10px;align-items:stretch;margin-top:12px">
-              <label style="flex:1">
-                <span class="help" style="display:block;margin-bottom:4px">Каталог SteamCMD (рядом с панелью)</span>
-                <input type="text" id="setSteamDir" spellcheck="false" readonly>
-              </label>
-              <button class="btn" id="btnSteamInstall" type="button" style="white-space:nowrap;align-self:flex-end">Установить SteamCMD</button>
-            </div>
-
-            <div class="help">
-              SteamCMD хранится рядом с панелью и общий для всех серверов.
-              Выход сбрасывает сессию: при следующем входе потребуется код Steam Guard.
-            </div>
-
-            <!-- Загрузка сервера DayZ: нужен вход в Steam и папка сервера. -->
-            <div class="row between" style="margin-top:14px;border-top:1px solid var(--line);padding-top:14px">
-              <div>
-                <b style="font-size:13.5px">Сервер DayZ</b>
-                <div class="help" id="steamServerHint">проверка…</div>
-              </div>
-              <button class="btn primary" id="btnSteamServerInstall" type="button">Скачать сервер</button>
-            </div>
-            <div class="node-progress hidden" id="steamServerBar" style="margin-top:10px">
-              <div class="node-progress-head">
-                <span class="node-progress-phase" id="steamServerBarLabel">подготовка</span>
-                <span class="node-progress-value" id="steamServerBarValue">0%</span>
-              </div>
-              <div class="node-progress-rail"><i id="steamServerBarFill" style="width:0%"></i></div>
-            </div>
-            <div class="help">
-              Сервер DayZ доступен только аккаунту, владеющему игрой. Он скачается
-              в папку выбранного сервера.
-            </div>
-          </div>
-          <div style="display:flex;flex-direction:column;gap:10px;margin:16px 0">
-            <label class="check"><input type="checkbox" id="setWriteServerLog"> Писать лог сервера в файл</label>
-            <label class="check"><input type="checkbox" id="setAutostart"> Автозапуск панели при входе в Windows</label>
-          </div>
-          <div class="field">
-            <label for="setEnvVars">Переменные окружения сервера (ИМЯ=значение, по одной на строку)</label>
-            <textarea id="setEnvVars" class="small-area" spellcheck="false"></textarea>
-          </div>
-          <div class="row end">
-            <button class="btn ghost" id="btnReloadSettings" type="button">Отменить изменения</button>
-            <button class="btn primary" id="btnSaveSettings" type="button">Сохранить настройки</button>
-          </div>
+        <!-- Общий подвал: сохранение/отмена доступны со всех вкладок. -->
+        <div class="row end" style="margin-top:18px;border-top:1px solid var(--line);padding-top:16px">
+          <button class="btn ghost" id="btnReloadSettings" type="button">Отменить изменения</button>
+          <button class="btn primary" id="btnSaveSettings" type="button">Сохранить настройки</button>
         </div>
       </div>
     </section>
@@ -1492,6 +1487,13 @@
         <label class="check"><input type="checkbox" id="setUseStopCommand"> Отправлять команду остановки в stdin</label>
         <label class="check"><input type="checkbox" id="setClearConsole"> Очищать консоль при запуске</label>
         <label class="check"><input type="checkbox" id="setAllowOutside"> Разрешить пути вне базовой папки</label>
+      </div>
+
+      <h3 class="pm-h">Переменные окружения</h3>
+      <div class="field">
+        <label for="setEnvVars">ИМЯ=значение, по одной на строку</label>
+        <textarea id="setEnvVars" class="small-area" spellcheck="false" placeholder="DayZ_Legs=&quot;&quot;"></textarea>
+        <div class="help">Передаются процессу сервера при запуске.</div>
       </div>
     </div>
 
