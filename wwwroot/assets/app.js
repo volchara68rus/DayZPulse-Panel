@@ -4648,12 +4648,17 @@ async function loadPanelUpdate() {
 
         info.textContent = '';
         for (const [key, value] of rows) {
-            const dt = document.createElement('dt');
-            dt.textContent = key;
-            const dd = document.createElement('dd');
-            dd.textContent = value ?? '—';
-            info.appendChild(dt);
-            info.appendChild(dd);
+            const cell = document.createElement('div');
+            cell.className = 'pm-fact';
+            const k = document.createElement('span');
+            k.className = 'k';
+            k.textContent = key;
+            const v = document.createElement('b');
+            v.textContent = value ?? '—';
+            v.title = value ?? '—';
+            cell.appendChild(k);
+            cell.appendChild(v);
+            info.appendChild(cell);
         }
 
         const button = $('panelUpdateInstall');
