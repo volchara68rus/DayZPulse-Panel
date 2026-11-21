@@ -1905,21 +1905,7 @@ public static class TrackerEndpoints
             return await RconPlayerAction(serverId, playerId, "ban", request, registry, rcon, audit, ctx);
         });
 
-        // -------------------------------------------------- демонстрационный игрок
-
-        api.MapPost("/servers/{serverId}/tracker/demo", (string serverId, DemoRequest request,
-            SettingsStore settings, ServerRegistry registry, AuditLog audit, HttpContext ctx) =>
-        {
-            var runtime = Require(registry, serverId);
-
-            // Флаг сохраняем в настройках, чтобы демо-игрок переживал перезапуск панели.
-            settings.UpdateServer(serverId, profile => profile.Tracker.DemoPlayer = request.Enabled);
-
-            runtime.Tracker.SetDemoPlayer(request.Enabled, DateTimeOffset.Now);
-            audit.Write(Actor(ctx), "tracker.demo", request.Enabled ? "on" : "off", null);
-            return Results.Ok(new { ok = true, enabled = request.Enabled });
-        });
-
+        // -------------------------------------------------- очистка и обслуживание
         api.MapPost("/servers/{serverId}/tracker/commands", (JsonElement body, string serverId,
             ServerRegistry registry, AuditLog audit, HttpContext ctx) =>
         {
@@ -2126,7 +2112,6 @@ public static class TrackerEndpoints
     public sealed record NoteRequest(string? Note, bool? Watch);
     public sealed record ChatSendRequest(string? Text);
     public sealed record PlayerActionRequest(int? Number, string? Reason, int? Minutes);
-    public sealed record DemoRequest(bool Enabled);
 
     public sealed record ModAddRequest(string? Source, string? Workshop, string? Path, string? Name, bool? ServerOnly);
     public sealed record ModUpdateRequest(bool? Enabled, bool? AutoUpdate, string? Name, string? Folder, bool? ServerOnly);

@@ -120,14 +120,8 @@ public sealed class TrackerService : BackgroundService
 
         LoadStates();
 
-        // Восстанавливаем демо-игрока, если он был включён.
         foreach (var runtime in _registry.All)
         {
-            if (runtime.Profile.Tracker.DemoPlayer)
-            {
-                runtime.Tracker.SetDemoPlayer(true, DateTimeOffset.Now);
-            }
-
             // Пересобираем -mod= / -serverMod= из списка модов и наличия @DayZPulse.
             try { _mods.RebuildLaunchMods(runtime.Id); } catch { /* не критично */ }
         }

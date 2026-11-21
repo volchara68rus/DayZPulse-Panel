@@ -28,9 +28,6 @@ public sealed class TrackerStore
     private long _violationId;
     private bool _dirty;
 
-    /// <summary>Включён ли демонстрационный игрок (для проверки интерфейса).</summary>
-    private bool _demoPlayer;
-
     private const int MaxKills = 1000;
     private const int MaxChat = 500;
     private const int MaxViolations = 2000;
@@ -124,12 +121,6 @@ public sealed class TrackerStore
             foreach (var id in _live.Keys.Where(id => !seen.Contains(id)).ToArray())
             {
                 _live.Remove(id);
-            }
-
-            // Демонстрационный игрок не должен исчезать при снимке от мода.
-            if (_demoPlayer)
-            {
-                AddDemoPlayer(now);
             }
 
             _dirty = true;
@@ -342,106 +333,6 @@ public sealed class TrackerStore
         {
             return _inventory.TryGetValue(playerId, out var inventory) ? inventory : null;
         }
-    }
-
-    /// <summary>Добавляет или убирает демонстрационного игрока (для проверки UI).</summary>
-    public void SetDemoPlayer(bool enabled, DateTimeOffset now)
-    {
-        lock (_gate)
-        {
-            _demoPlayer = enabled;
-
-            if (enabled)
-            {
-                AddDemoPlayer(now);
-                AddDemoInventory(now);
-            }
-            else
-            {
-                // Убираем из онлайна, но запись и инвентарь оставляем —
-                // так демо-игрок ведёт себя как реальный оффлайн-игрок.
-                _live.Remove(DemoPlayerId);
-            }
-        }
-    }
-
-    /// <summary>Раскладывает демонстрационный инвентарь, чтобы было что смотреть.</summary>
-    private void AddDemoInventory(DateTimeOffset now)
-    {
-        _inventory[DemoPlayerId] = new PlayerInventory
-        {
-            PlayerId = DemoPlayerId,
-            PlayerName = "Тестовый Выживший",
-            At = now,
-            Json = """
-                {
-                  "hands": { "class": "AK101", "qty": 1, "health": 0.82 },
-                  "slots": [
-                    { "slot": "Head", "item": { "class": "GorkaHelmet", "qty": 1, "health": 1 } },
-                    { "slot": "Mask", "item": { "class": "BalaclavaMask_Black", "qty": 1, "health": 1 } },
-                    { "slot": "Body", "item": { "class": "GorkaEJacket_Summer", "qty": 1, "health": 0.95 } },
-                    { "slot": "Vest", "item": { "class": "PlateCarrierVest", "qty": 1, "health": 1 } },
-                    { "slot": "Back", "item": { "class": "HuntingBackpack", "qty": 1, "health": 1 } },
-                    { "slot": "Hips", "item": { "class": "ChernarusMap", "qty": 1, "health": 1 } },
-                    { "slot": "Legs", "item": { "class": "GorkaPants_Summer", "qty": 1, "health": 1 } },
-                    { "slot": "Feet", "item": { "class": "HikingBoots_Black", "qty": 1, "health": 1 } },
-                    { "slot": "Gloves", "item": { "class": "TacticalGloves_Black", "qty": 1, "health": 1 } }
-                  ],
-                  "cargo": [
-                    { "cat": "item", "item": { "class": "Bandage", "qty": 4, "health": 1 } },
-                    { "cat": "item", "item": { "class": "Ammo_762x39", "qty": 60, "health": 1 } },
-                    { "cat": "item", "item": { "class": "BakedBeansCan", "qty": 2, "health": 1 } },
-                    { "cat": "item", "item": { "class": "WaterBottle", "qty": 1, "health": 0.6 } },
-                    { "cat": "item", "item": { "class": "Morphine", "qty": 1, "health": 1 } },
-                    { "cat": "item", "item": { "class": "Compass", "qty": 1, "health": 1 } },
-                    { "cat": "item", "item": { "class": "Matchbox", "qty": 1, "health": 1 } }
-                  ]
-                }
-                """
-        };
-    }
-
-    /// <summary>Проверяет, включён ли демонстрационный игрок.</summary>
-    public bool DemoPlayerEnabled
-    {
-        get
-        {
-            lock (_gate)
-            {
-                return _demoPlayer;
-            }
-        }
-    }
-
-    private const string DemoPlayerId = "demo-player";
-
-    /// <summary>Кладёт демонстрационного игрока в живой список. Вызывать под _gate.</summary>
-    private void AddDemoPlayer(DateTimeOffset now)
-    {
-        var player = new LivePlayer
-        {
-            Id = DemoPlayerId,
-            PlainId = "76561198000000000",
-            Name = "Тестовый Выживший",
-            Alive = true,
-            Health = 87.5,
-            MaxHealth = 100,
-            X = 6730,
-            Y = 0,
-            Z = 2420,
-            Ping = 42,
-            UpdatedAt = now,
-            StatsJson = """
-                {"water":{"v":72,"max":100},"energy":{"v":58,"max":100},
-                 "heatComfort":{"v":0.7,"max":1},"stamina":{"v":86,"max":100},
-                 "wet":{"v":0,"max":1},"toxicity":{"v":0,"max":1},
-                 "health":{"v":87.5,"max":100},"blood":{"v":4900,"max":5000},
-                 "shock":{"v":0,"max":100},"alive":true,"temperature":{"v":36.8}}
-                """
-        };
-
-        _live[DemoPlayerId] = player;
-        TouchPlayer(player, now);
     }
 
     public TrackedServerState? ServerState()

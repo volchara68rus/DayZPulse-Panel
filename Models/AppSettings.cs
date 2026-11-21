@@ -190,9 +190,6 @@ public sealed class TrackerSettings
 
     /// <summary>Читать админ-логи для килфида и чата.</summary>
     public bool ReadAdminLogs { get; set; } = true;
-
-    /// <summary>Показывать демонстрационного игрока (для проверки интерфейса).</summary>
-    public bool DemoPlayer { get; set; }
 }
 
 public sealed class SteamSettings

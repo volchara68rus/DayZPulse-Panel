@@ -401,7 +401,7 @@ public sealed class ServerSupervisor
 
             CancelAutoRestart();
 
-            if (!IsAlive(process))
+            if (process is null || !IsAlive(process))
             {
                 lock (_gate)
                 {
@@ -532,7 +532,7 @@ public sealed class ServerSupervisor
             process = _process;
         }
 
-        if (!IsAlive(process))
+        if (process is null || !IsAlive(process))
         {
             throw new InvalidOperationException("Сервер не запущен, отправить команду невозможно.");
         }

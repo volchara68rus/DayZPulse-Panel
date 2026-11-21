@@ -2680,21 +2680,6 @@ const Players = (() => {
 
         el('playersRefresh')?.addEventListener('click', () => { loadLive(); loadConfig(); });
 
-        // Демо-игрок: добавляет/убирает тестового игрока в списке онлайн.
-        el('playersDemo')?.addEventListener('click', () => {
-            const button = el('playersDemo');
-            const enabled = button.dataset.on !== '1';
-
-            App.api(apiPath('/tracker/demo'), { method: 'POST', body: { enabled } })
-                .then(() => {
-                    button.dataset.on = enabled ? '1' : '0';
-                    button.classList.toggle('primary', enabled);
-                    App.toast(enabled ? 'Тестовый игрок добавлен' : 'Тестовый игрок убран', '', 'info');
-                    loadLive();
-                })
-                .catch((error) => App.toast('Не удалось', error.message, 'error'));
-        });
-
         // Инвентарь в карточке игрока.
         el('playerModalInvRefresh')?.addEventListener('click', () => {
             if (!currentPlayerId) return;
