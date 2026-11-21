@@ -38,8 +38,18 @@ public sealed class EngineMetricsService
     }
 
     /// <summary>Последние метрики движка для сервера (null — ещё не читали).</summary>
-    public EngineMetrics? Latest(string serverId) =>
-        _latest.TryGetValue(serverId, out var m) ? m : null;
+    public EngineMetrics? Latest(string serverId)
+    {
+        lock (_gate)
+        {
+            // Возвращаем копию: Poll мутирует сохранённый объект на месте, и
+            // читатель не должен видеть «полуобновлённые» значения.
+            return _latest.TryGetValue(serverId, out var m) ? m.Clone() : null;
+        }
+    }
+
+    /// <summary>Синхронизация: читатели (HTTP) и писатель (цикл опроса).</summary>
+    private readonly object _gate = new();
 
     /// <summary>
     /// Полный сброс: смещение чтения, привязка к файлу и последние метрики.
@@ -48,9 +58,12 @@ public sealed class EngineMetricsService
     /// </summary>
     public void Reset(string serverId)
     {
-        _offsets.Remove(serverId);
-        _fileByServer.Remove(serverId);
-        _latest.Remove(serverId);
+        lock (_gate)
+        {
+            _offsets.Remove(serverId);
+            _fileByServer.Remove(serverId);
+            _latest.Remove(serverId);
+        }
     }
 
     /// <summary>
@@ -121,21 +134,26 @@ public sealed class EngineMetricsService
             var consumed = offset + System.Text.Encoding.UTF8.GetByteCount(text[..(lastNewline + 1)]);
             _offsets[serverId] = Math.Min(consumed, info.Length);
 
-            var metrics = _latest.TryGetValue(serverId, out var current)
-                ? current
-                : new EngineMetrics();
-
             var changed = false;
 
-            foreach (var line in complete.Split('\n'))
+            // Обновляем объект метрик под замком: читатели (HTTP) не должны
+            // видеть «половинчатое» состояние, а _latest — меняться на лету.
+            lock (_gate)
             {
-                changed |= Apply(line, metrics);
-            }
+                var metrics = _latest.TryGetValue(serverId, out var current)
+                    ? current
+                    : new EngineMetrics();
 
-            if (changed)
-            {
-                metrics.At = DateTimeOffset.Now;
-                _latest[serverId] = metrics;
+                foreach (var line in complete.Split('\n'))
+                {
+                    changed |= Apply(line, metrics);
+                }
+
+                if (changed)
+                {
+                    metrics.At = DateTimeOffset.Now;
+                    _latest[serverId] = metrics;
+                }
             }
         }
         catch (IOException)
@@ -287,4 +305,7 @@ public sealed class EngineMetrics
     public int InfectedTotal => InfectedAlive + InfectedSleeping + InfectedDistant;
 
     public int AnimalsTotal => AnimalsAlive + AnimalsSleeping + AnimalsDistant;
+
+    /// <summary>Независимая копия: объект мутируется при каждом опросе RPT.</summary>
+    public EngineMetrics Clone() => (EngineMetrics)MemberwiseClone();
 }

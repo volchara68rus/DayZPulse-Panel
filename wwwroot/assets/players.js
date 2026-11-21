@@ -180,12 +180,19 @@ const Players = (() => {
     /* ------------------------------------------------------------- живые */
 
     async function loadLive() {
+        // Запоминаем сервер до запроса: если пользователь успеет переключиться,
+        // ответ старого сервера не должен перетереть данные нового.
+        const requestedServer = App.currentServerId;
         try {
             const data = await App.api(apiPath('/tracker/players'));
+            if (requestedServer !== App.currentServerId) return;
+
             livePlayers = data.players ?? [];
+
             // Машины и объекты приходят отдельным запросом карты, чтобы не грузить снимок дважды.
             try {
                 const map = await App.api(apiPath('/tracker/map'));
+                if (requestedServer !== App.currentServerId) return;
                 liveVehicles = map.vehicles ?? [];
                 liveObjects = map.worldObjects ?? [];
             } catch {
@@ -322,7 +329,7 @@ const Players = (() => {
             health.appendChild(tag);
             tr.appendChild(health);
 
-            tr.appendChild(cell(`${fmtCoord(player.pos.x)} : ${fmtCoord(player.pos.z)}`, 'mono'));
+            tr.appendChild(cell(`${fmtCoord(player.pos?.x)} : ${fmtCoord(player.pos?.z)}`, 'mono'));
 
             tr.appendChild(cell(player.stale ? 'устарело' : 'сейчас', player.stale ? 'muted' : ''));
 
@@ -366,7 +373,7 @@ const Players = (() => {
             title: 'Телепортация',
             label: 'Координаты «X Z» (метры)',
             placeholder: '7500 7500',
-            value: `${fmtCoord(player.pos.x)} ${fmtCoord(player.pos.z)}`,
+            value: `${fmtCoord(player.pos?.x)} ${fmtCoord(player.pos?.z)}`,
             onOk: (value) => {
                 const [x, z] = value.split(/[\s,;]+/).map(Number);
                 if (!Number.isFinite(x) || !Number.isFinite(z)) {
@@ -603,7 +610,7 @@ const Players = (() => {
             const rows = [
                 ['Статус', live ? (live.alive ? 'в сети, жив' : 'в сети, мёртв') : 'не в сети'],
                 ['Здоровье', live ? `${Math.round(live.health)} / ${Math.round(live.maxHealth)}` : '—'],
-                ['Позиция', live ? `${fmtCoord(live.pos.x)} : ${fmtCoord(live.pos.z)}` : '—'],
+                ['Позиция', live ? `${fmtCoord(live.pos?.x)} : ${fmtCoord(live.pos?.z)}` : '—'],
                 ['BI id', record.id ?? id],
                 ['Первый вход', fmtTime(record.firstSeen)],
                 ['Последний вход', fmtTime(record.lastSeen)],
@@ -674,7 +681,7 @@ const Players = (() => {
             if (live) {
                 actions.appendChild(actionButton('Лечить', () => command('heal', { id })));
                 actions.appendChild(actionButton('Сказать', () => promptMessage({ id, name })));
-                actions.appendChild(actionButton('Телепорт', () => promptTeleport({ id, pos: live.pos })));
+                actions.appendChild(actionButton('Телепорт', () => promptTeleport({ id, pos: live.pos ?? { x: 0, z: 0 } })));
                 actions.appendChild(actionButton('Кикнуть', () => kickPlayer({ id, name }), 'danger'));
                 actions.appendChild(actionButton('Забанить', () => banPlayer({ id, name }), 'danger'));
             } else {
@@ -2144,7 +2151,7 @@ const Players = (() => {
             const visible = player.alive ? mapFilters.alive : mapFilters.dead;
             if (!visible) continue;
 
-            const at = mapToScreen(player.pos.x, player.pos.z);
+            const at = mapToScreen(player.pos?.x, player.pos?.z);
             if (!at) continue;
 
             if (player.alive) aliveOnMap++; else deadOnMap++;
@@ -2182,7 +2189,7 @@ const Players = (() => {
             }
 
             const title = document.createElementNS(ns, 'title');
-            title.textContent = `${player.name} · ${Math.round(player.health)} HP · ${fmtCoord(player.pos.x)}:${fmtCoord(player.pos.z)}`;
+            title.textContent = `${player.name} · ${Math.round(player.health)} HP · ${fmtCoord(player.pos?.x)}:${fmtCoord(player.pos?.z)}`;
             group.appendChild(title);
 
             players.appendChild(group);

@@ -40,9 +40,41 @@ public sealed class RconSession : IAsyncDisposable
 
     public string ServerId { get; }
 
-    public bool IsConnected => _client?.IsConnected == true;
+    public bool IsConnected
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _client?.IsConnected == true;
+            }
+        }
+    }
+
     public string? LastError { get; private set; }
-    public DateTimeOffset? LastMessageAt => _client?.LastMessageAt;
+
+    public DateTimeOffset? LastMessageAt
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _client?.LastMessageAt;
+            }
+        }
+    }
+
+    /// <summary>Текущее подключение — под замком, чтобы не читать поле на лету.</summary>
+    private RconClient? CurrentClient
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _client;
+            }
+        }
+    }
 
     /// <summary>Новая строка консоли (для WebSocket-рассылки).</summary>
     public event Action<RconLine>? Line;
@@ -59,9 +91,12 @@ public sealed class RconSession : IAsyncDisposable
     /// <summary>Подключается к RCON. Если уже подключено — ничего не делает.</summary>
     public async Task<bool> ConnectAsync(string host, int port, string password, CancellationToken ct)
     {
-        if (_client?.IsConnected == true && _port == port && _password == password)
+        lock (_gate)
         {
-            return true;
+            if (_client?.IsConnected == true && _port == port && _password == password)
+            {
+                return true;
+            }
         }
 
         await DisconnectAsync();
@@ -79,7 +114,11 @@ public sealed class RconSession : IAsyncDisposable
 
         var ok = await client.LoginAsync(_password, TimeSpan.FromSeconds(3), ct);
 
-        _client = client;
+        lock (_gate)
+        {
+            _client = client;
+        }
+
         LastError = client.LastError;
 
         if (ok)
@@ -93,8 +132,12 @@ public sealed class RconSession : IAsyncDisposable
 
     public async Task DisconnectAsync()
     {
-        var client = _client;
-        _client = null;
+        RconClient? client;
+        lock (_gate)
+        {
+            client = _client;
+            _client = null;
+        }
 
         if (client is not null)
         {
@@ -110,7 +153,7 @@ public sealed class RconSession : IAsyncDisposable
     /// <summary>Отправляет команду серверу через RCON.</summary>
     public async Task<string> SendAsync(string command, CancellationToken ct, bool echo = true)
     {
-        var client = _client;
+        var client = CurrentClient;
         if (client is null || !client.IsConnected)
         {
             throw new InvalidOperationException(LastError ?? "RCON не подключён.");

@@ -94,25 +94,34 @@ public sealed class PlayerEventLogReader
                 return [];
             }
 
-            var complete = text[..lastNewline];
-            var consumed = offset + System.Text.Encoding.UTF8.GetByteCount(text[..(lastNewline + 1)]);
-
+            // Разбираем не больше MaxLinesPerRead завершённых строк за проход, но
+            // смещение двигаем ровно на разобранную часть: иначе при накоплении
+            // большого журнала (> MaxLinesPerRead строк за секунду) хвост строк
+            // «перепрыгивался» и события терялись безвозвратно.
+            var limit = lastNewline + 1;
+            var cursor = 0;
             var linesRead = 0;
-            foreach (var line in complete.Split('\n'))
+
+            while (cursor < limit && linesRead < MaxLinesPerRead)
             {
-                if (linesRead >= MaxLinesPerRead)
+                var newline = text.IndexOf('\n', cursor);
+
+                if (newline < 0 || newline >= limit)
                 {
-                    break;
+                    newline = lastNewline;
                 }
 
-                linesRead++;
-
-                var parsed = Parse(line.TrimEnd('\r'));
+                var parsed = Parse(text[cursor..newline].TrimEnd('\r'));
                 if (parsed is not null)
                 {
                     result.Add(parsed);
                 }
+
+                cursor = newline + 1;
+                linesRead++;
             }
+
+            var consumed = offset + System.Text.Encoding.UTF8.GetByteCount(text[..cursor]);
 
             _offsets[runtime.Id] = Math.Min(consumed, info.Length);
             database.SetMeta(MetaEventOffset, _offsets[runtime.Id].ToString());

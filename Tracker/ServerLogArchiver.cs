@@ -52,6 +52,7 @@ public static class ServerLogArchiver
             }
 
             long totalBytes = 0;
+            var archived = new List<string>();
 
             using (var zipStream = new FileStream(unique, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             using (var archive = new ZipArchive(zipStream, ZipArchiveMode.Create))
@@ -69,17 +70,19 @@ public static class ServerLogArchiver
                         input.CopyTo(output);
 
                         totalBytes += input.Length;
+                        archived.Add(file);
                     }
                     catch (IOException)
                     {
-                        // Пропускаем занятый файл.
+                        // Пропускаем занятый файл — он не попал в архив.
                     }
                 }
             }
 
-            // После успешной упаковки удаляем исходники — новые логи будут чистыми.
+            // Удаляем только те исходники, что реально попали в архив: иначе
+            // файл, который не удалось упаковать, был бы потерян безвозвратно.
             var removed = 0;
-            foreach (var file in files)
+            foreach (var file in archived)
             {
                 try
                 {

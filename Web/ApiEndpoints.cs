@@ -1078,23 +1078,37 @@ public static class ApiEndpoints
                 return Results.NotFound(new { error = "Администратор не найден." });
             }
 
+            var username = account.Username;
+
+            string? newHash = null;
+            string? newSalt = null;
+            int newIterations = 0;
+
             if (!string.IsNullOrWhiteSpace(request.Password))
             {
-                var problem = PasswordPolicy.Validate(request.Password!, account.Username);
+                var problem = PasswordPolicy.Validate(request.Password!, username);
                 if (problem is not null)
                 {
                     return Results.BadRequest(new { error = problem });
                 }
 
-                var (hash, salt, iterations) = PasswordHasher.Create(request.Password!);
-                account.PasswordHash = hash;
-                account.PasswordSalt = salt;
-                account.PasswordIterations = iterations;
+                (newHash, newSalt, newIterations) = PasswordHasher.Create(request.Password!);
             }
 
+            // Все правки, включая хэш пароля, — внутри Update (под замком):
+            // прямая мутация живого объекта настроек вне блокировки гонялась
+            // бы с читателями и другими записями.
             settings.Update(s =>
             {
                 var record = s.Auth.Admins.First(a => a.Id == id);
+
+                if (newHash is not null && newSalt is not null)
+                {
+                    record.PasswordHash = newHash;
+                    record.PasswordSalt = newSalt;
+                    record.PasswordIterations = newIterations;
+                }
+
                 if (request.Enabled is not null) record.Enabled = request.Enabled.Value;
                 if (request.AllSections is not null) record.AllSections = request.AllSections.Value;
                 if (request.Sections is not null) record.Sections = NormalizeSections(request.Sections);
@@ -1102,7 +1116,7 @@ public static class ApiEndpoints
                 if (request.Servers is not null) record.Servers = request.Servers;
             });
 
-            audit.Write(Actor(ctx), "admin.update", account.Username, null);
+            audit.Write(Actor(ctx), "admin.update", username, null);
             return Results.Ok(new { ok = true });
         });
 
@@ -1274,6 +1288,11 @@ public static class ApiEndpoints
         var pending = new Stack<string>();
         pending.Push(directory);
 
+        // Защита от циклов по junction/symlink: один и тот же каталог не
+        // обходим дважды, иначе перебор мог бы не завершиться.
+        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        visited.Add(Path.GetFullPath(directory));
+
         while (pending.Count > 0)
         {
             var current = pending.Pop();
@@ -1301,6 +1320,20 @@ public static class ApiEndpoints
             {
                 foreach (var sub in Directory.EnumerateDirectories(current))
                 {
+                    // Пропускаем повторно-посещённые каталоги (циклы) и
+                    // перепарсенные ссылки.
+                    try
+                    {
+                        if (!visited.Add(Path.GetFullPath(sub)))
+                        {
+                            continue;
+                        }
+                    }
+                    catch
+                    {
+                        continue;
+                    }
+
                     pending.Push(sub);
                 }
             }
@@ -1334,6 +1367,12 @@ public static class ApiEndpoints
 
         lock (FolderSizeCache)
         {
+            // Ограничиваем кэш: он ключуется путями и иначе рос бы бесконечно.
+            if (FolderSizeCache.Count > 64)
+            {
+                FolderSizeCache.Clear();
+            }
+
             FolderSizeCache[directory] = (bytes, DateTimeOffset.Now);
         }
 

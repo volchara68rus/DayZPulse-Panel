@@ -46,18 +46,21 @@ public sealed class ConsoleBuffer
 
     public ConsoleLine Add(string stream, string text, bool ownerOnly = false)
     {
-        var line = new ConsoleLine(++_sequence, DateTimeOffset.Now, stream, text, ownerOnly);
         lock (_gate)
         {
+            // Номер выдаём под замком: Add вызывается сразу из нескольких
+            // потоков (stdout/stderr, RCON), а неатомарный ++_sequence давал бы
+            // повторяющиеся номера и ломал досыл строк клиенту.
+            var line = new ConsoleLine(++_sequence, DateTimeOffset.Now, stream, text, ownerOnly);
+
             while (_lines.Count >= _capacity)
             {
                 _lines.Dequeue();
             }
 
             _lines.Enqueue(line);
+            return line;
         }
-
-        return line;
     }
 
     public IReadOnlyList<ConsoleLine> Snapshot(int maxLines, bool includeOwnerOnly = true)

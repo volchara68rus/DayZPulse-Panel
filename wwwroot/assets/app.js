@@ -683,6 +683,15 @@ async function selectServer(id) {
 
     if (typeof Players !== 'undefined') Players.reset();
 
+    // Логи и консоль относятся к прежнему серверу — сбрасываем их, чтобы
+    // разделы переоткрылись на данных нового сервера.
+    if (typeof Logs !== 'undefined') Logs.reset();
+
+    // Консоль подписана на конкретный сервер: пересоздаём соединение, иначе
+    // в консоли продолжал бы идти вывод прежнего сервера, а команды уходили
+    // бы уже новому.
+    if (typeof connectConsole === 'function') connectConsole();
+
     await Promise.all([refreshStatus(), refreshCurrentViewAsync()]);
 }
 
@@ -1734,6 +1743,9 @@ function showView(name) {
 
     if (name !== 'players' && name !== 'livemap' && name !== 'chat') Players.stop();
     if (name !== 'dashboard') stopDashboard();
+    // Уход с раздела «Логи» останавливает автообновление: иначе таймер
+    // продолжает опрашивать прежний файл в фоне.
+    if (name !== 'logs') Logs?.stop?.();
 
     // Шапка на разных разделах разной ширины — пересчитываем компактный режим.
     scheduleHeadCompact();
@@ -1874,7 +1886,9 @@ function confirmLeaveQuick() {
                 icon: '✎',
                 title: 'Несохранённые изменения',
                 sub: 'Настройки ещё не применены к серверу',
-                list
+                list,
+                // Отмена (крестик, клик мимо, Esc) — остаёмся на месте.
+                onCancel: () => resolve(false)
             });
     });
 }
@@ -2169,8 +2183,16 @@ async function refreshStatus() {
         return;
     }
 
+    const requestedId = currentServerId;
+
     try {
-        applyStatus(await api(sp('/status')));
+        const status = await api(sp('/status'));
+
+        // Пока запрос летел, могли переключить сервер: не перетираем состояние
+        // нового сервера данными старого.
+        if (requestedId !== currentServerId) return;
+
+        applyStatus(status);
     } catch {
         // Временный сбой опроса.
     }
@@ -5211,6 +5233,7 @@ async function loadHost() {
 $('confirmOk').addEventListener('click', async () => {
     const action = $('confirmModal')._action;
     $('confirmModal')._action = null;
+    $('confirmModal')._onCancel = null;
     $('confirmModal').classList.remove('open');
     if (!action) return;
     try { await action(); }
@@ -5220,6 +5243,7 @@ $('confirmOk').addEventListener('click', async () => {
 $('confirmAlt').addEventListener('click', async () => {
     const action = $('confirmAlt')._action;
     $('confirmModal')._action = null;
+    $('confirmModal')._onCancel = null;
     $('confirmAlt')._action = null;
     $('confirmModal').classList.remove('open');
     if (!action) return;
@@ -5227,20 +5251,33 @@ $('confirmAlt').addEventListener('click', async () => {
     catch (error) { toast('Ошибка', error.message, 'error'); }
 });
 
-$('confirmCancel').addEventListener('click', () => {
-    $('confirmModal')._action = null;
-    $('confirmModal').classList.remove('open');
-});
-$('confirmX').addEventListener('click', () => {
-    $('confirmModal')._action = null;
-    $('confirmModal').classList.remove('open');
-});
+$('confirmCancel').addEventListener('click', () => closeConfirm());
+$('confirmX').addEventListener('click', () => closeConfirm());
 $('confirmModal').addEventListener('click', (event) => {
-    if (event.target.id === 'confirmModal') {
-        $('confirmModal')._action = null;
-        $('confirmModal').classList.remove('open');
-    }
+    if (event.target.id === 'confirmModal') closeConfirm();
 });
+
+/**
+ * Закрывает диалог подтверждения, вызывая отмену, если она задана. Без вызова
+ * onCancel вызывающий код (например, ожидание решения по несохранённым
+ * настройкам) остался бы ждать вечно.
+ */
+function closeConfirm() {
+    const modal = $('confirmModal');
+    const wasOpen = modal.classList.contains('open');
+    const onCancel = modal._onCancel;
+    modal._action = null;
+    modal._onCancel = null;
+    $('confirmAlt')._action = null;
+    modal.classList.remove('open');
+
+    // Отмену зовём, только если диалог был открыт: Escape срабатывает и на
+    // других разделах, и тогда «фантомная» отмена выполнилась бы зря.
+    if (wasOpen && onCancel) {
+        try { onCancel(); }
+        catch (error) { toast('Ошибка', error.message, 'error'); }
+    }
+}
 
 /* ============================================================ модалка задачи */
 

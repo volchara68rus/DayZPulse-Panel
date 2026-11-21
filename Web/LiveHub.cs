@@ -41,11 +41,13 @@ public sealed class LiveHub
         _clients[id] = socket;
         _logger.LogDebug("Клиент событий подключён: {Id}", id);
 
-        // Сразу отдаём текущее состояние, чтобы панель не ждала изменений.
-        await SendSnapshotAsync(socket, context.RequestAborted);
-
         try
         {
+            // Сразу отдаём текущее состояние, чтобы панель не ждала изменений.
+            // Внутри try: если отправка бросит не-WebSocket исключение, клиент
+            // всё равно будет удалён из списка в finally.
+            await SendSnapshotAsync(socket, context.RequestAborted);
+
             var buffer = new byte[4096];
 
             // Держим соединение открытым: сервер только отправляет, но входящие

@@ -28,7 +28,9 @@ public sealed class ModManager
     }
 
     /// <summary>Идёт ли сейчас загрузка мода (одна одновременно).</summary>
-    public bool Busy { get; private set; }
+    private int _busy;
+
+    public bool Busy => Volatile.Read(ref _busy) != 0;
 
     public string? LastError { get; private set; }
 
@@ -60,8 +62,13 @@ public sealed class ModManager
             return text;
         }
 
-        var match = Regex.Match(text, @"[?&]id=(\d{5,12})", RegexOptions.IgnoreCase)
-            ?? Regex.Match(text, @"(\d{8,12})");
+        // Ссылка вида ...?id=1234567890 или хотя бы голый id в строке.
+        var match = Regex.Match(text, @"[?&]id=(\d{5,12})", RegexOptions.IgnoreCase);
+
+        if (!match.Success)
+        {
+            match = Regex.Match(text, @"(\d{5,12})");
+        }
 
         return match.Success ? match.Groups[1].Value : null;
     }
@@ -79,12 +86,11 @@ public sealed class ModManager
     public async Task<ModOperationResult> InstallFromWorkshopAsync(ServerProfile profile, ServerMod mod,
         CancellationToken ct)
     {
-        if (Busy)
+        if (Interlocked.Exchange(ref _busy, 1) != 0)
         {
             return new ModOperationResult(false, "Другая загрузка мода уже идёт.");
         }
 
-        Busy = true;
         LastError = null;
         Percent = 0;
         Phase = "Подготовка";
@@ -130,7 +136,7 @@ public sealed class ModManager
         }
         finally
         {
-            Busy = false;
+            Volatile.Write(ref _busy, 0);
             if (Percent >= 100) Phase = "Готово";
         }
     }

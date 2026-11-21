@@ -90,7 +90,9 @@ public sealed class PanelUpdateService
             ? DefaultBaseUrl
             : _settings.Current.Steam.PanelModBaseUrl.TrimEnd('/');
 
-    public bool Busy { get; private set; }
+    private int _busy;
+
+    public bool Busy => Volatile.Read(ref _busy) != 0;
     public string Phase { get; private set; } = "";
     public int Percent { get; private set; }
 
@@ -258,12 +260,13 @@ public sealed class PanelUpdateService
 
     public async Task<PanelInstallResult> InstallAsync(CancellationToken ct)
     {
-        if (Busy)
+        // Атомарно захватываем флаг: две одновременные установки не должны
+        // стартовать параллельно.
+        if (Interlocked.Exchange(ref _busy, 1) != 0)
         {
             return new PanelInstallResult(false, null, "Обновление уже идёт.");
         }
 
-        Busy = true;
         Percent = 0;
         Phase = "Подготовка";
 
@@ -426,7 +429,7 @@ public sealed class PanelUpdateService
         }
         finally
         {
-            Busy = false;
+            Volatile.Write(ref _busy, 0);
         }
     }
 

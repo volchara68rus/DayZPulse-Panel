@@ -68,6 +68,16 @@ public sealed class LivePublisher : BackgroundService
     /// <summary>Подписка на события супервизоров: смена состояния и строки консоли.</summary>
     private void AttachSupervisors()
     {
+        // Удалённые серверы могут вернуться с тем же id: забываем прежние
+        // подписки, иначе новый рантайм никогда не подпишется (ContainsKey
+        // увидит старую запись) и события для него потеряются.
+        var live = _registry.All.Select(r => r.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var id in _runtimes.Keys.Where(id => !live.Contains(id)).ToArray())
+        {
+            _runtimes.Remove(id);
+        }
+
         foreach (var runtime in _registry.All)
         {
             if (_runtimes.ContainsKey(runtime.Id))

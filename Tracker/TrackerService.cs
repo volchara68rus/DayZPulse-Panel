@@ -17,6 +17,13 @@ public sealed class TrackerService : BackgroundService
     private readonly Dictionary<string, DateTimeOffset> _lastConnected = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DateTimeOffset> _lastSave = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Замок для словарей состояния: их читают и пишут сразу несколько потоков
+    /// (HTTP-запросы мода, файловый цикл, фоновый Tick), а Dictionary не
+    /// безопасен без синхронизации.
+    /// </summary>
+    private readonly object _stateGate = new();
+
     public TrackerService(SettingsStore settings, ServerRegistry registry, ModManager mods,
         EngineMetricsService engineMetrics, ILogger<TrackerService> logger)
     {
@@ -252,6 +259,9 @@ public sealed class TrackerService : BackgroundService
                 break;
             }
 
+            // Раз в час чистим события за пределами срока хранения.
+            var pruneDue = DateTimeOffset.Now - lastPrune > TimeSpan.FromHours(1);
+
             foreach (var runtime in _registry.All)
             {
                 try
@@ -266,11 +276,13 @@ public sealed class TrackerService : BackgroundService
                     if (events.Count > 0)
                     {
                         database.AddEvents(events);
-                        _lastSave[runtime.Id] = DateTimeOffset.Now;
+                        lock (_stateGate)
+                        {
+                            _lastSave[runtime.Id] = DateTimeOffset.Now;
+                        }
                     }
 
-                    // Раз в час чистим события за пределами срока хранения.
-                    if (DateTimeOffset.Now - lastPrune > TimeSpan.FromHours(1))
+                    if (pruneDue)
                     {
                         database.PruneEvents(runtime.Profile.Tracker.RetentionDays);
                     }
@@ -281,7 +293,12 @@ public sealed class TrackerService : BackgroundService
                 }
             }
 
-            lastPrune = DateTimeOffset.Now;
+            // Отметку сдвигаем только когда чистка реально выполнялась: иначе
+            // её сбрасывание каждый тик отключало бы чистку навсегда.
+            if (pruneDue)
+            {
+                lastPrune = DateTimeOffset.Now;
+            }
         }
     }
 
@@ -306,11 +323,20 @@ public sealed class TrackerService : BackgroundService
             }
 
             var connected = runtime.Tracker.IsConnected(options.StaleSeconds);
-            var wasConnected = _lastConnected.GetValueOrDefault(runtime.Id, DateTimeOffset.MinValue) != DateTimeOffset.MinValue;
+
+            bool wasConnected;
+            lock (_stateGate)
+            {
+                wasConnected = _lastConnected.GetValueOrDefault(runtime.Id, DateTimeOffset.MinValue) != DateTimeOffset.MinValue;
+
+                if (wasConnected && !connected)
+                {
+                    _lastConnected[runtime.Id] = DateTimeOffset.MinValue;
+                }
+            }
 
             if (wasConnected && !connected)
             {
-                _lastConnected[runtime.Id] = DateTimeOffset.MinValue;
                 _logger.LogWarning("[{Server}] Связь с модом DayZPulse потеряна.", runtime.Name);
             }
 
@@ -332,9 +358,19 @@ public sealed class TrackerService : BackgroundService
     /// <summary>Отмечает, что мод впервые вышел на связь (для журнала).</summary>
     public void MarkConnected(ServerRuntime runtime, int playerCount)
     {
-        if (_lastConnected.GetValueOrDefault(runtime.Id, DateTimeOffset.MinValue) == DateTimeOffset.MinValue)
+        bool first;
+        lock (_stateGate)
         {
-            _lastConnected[runtime.Id] = DateTimeOffset.Now;
+            first = _lastConnected.GetValueOrDefault(runtime.Id, DateTimeOffset.MinValue) == DateTimeOffset.MinValue;
+
+            if (first)
+            {
+                _lastConnected[runtime.Id] = DateTimeOffset.Now;
+            }
+        }
+
+        if (first)
+        {
             _logger.LogInformation("[{Server}] Мод DayZPulse подключился: {Players} игроков онлайн.",
                 runtime.Name, playerCount);
         }
@@ -383,7 +419,10 @@ public sealed class TrackerService : BackgroundService
         {
             var state = runtime.Tracker.Export(runtime.Profile.Tracker.RetentionDays);
             Database(runtime).Sync(state, runtime.Profile.Tracker.RetentionDays);
-            _lastSave[runtime.Id] = DateTimeOffset.Now;
+            lock (_stateGate)
+            {
+                _lastSave[runtime.Id] = DateTimeOffset.Now;
+            }
         }
         catch (Exception ex)
         {

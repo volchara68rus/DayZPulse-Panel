@@ -703,6 +703,11 @@ public sealed class BackupManager
         {
             // Файл занят сервером — пропускаем.
         }
+        catch (UnauthorizedAccessException)
+        {
+            // Нет прав (ACL/служба) — один файл не должен рушить всю резервную
+            // копию: пропускаем и продолжаем.
+        }
     }
 
     private static void WriteManifest(ZipArchive archive, Dictionary<string, object> manifest, CompressionLevel level)

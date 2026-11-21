@@ -36,6 +36,9 @@ public sealed class ServerSupervisor
     private CancellationTokenSource? _autoRestartCts;
     private FileStream? _logFile;
 
+    /// <summary>Замок файла журнала сервера: пишут несколько потоков сразу.</summary>
+    private readonly object _logGate = new();
+
     // Процесс найден на диске, а не запущен панелью: вывод и stdin недоступны,
     // но состояние, ресурсы и остановка/перезапуск работают.
     private bool _external;
@@ -335,6 +338,7 @@ public sealed class ServerSupervisor
             AddSystemLine($"Рабочий каталог: {workingDirectory}", ownerOnly: true);
 
             Process process;
+            var attached = false;
             try
             {
                 process = new Process { StartInfo = psi, EnableRaisingEvents = true };
@@ -347,11 +351,32 @@ public sealed class ServerSupervisor
                     throw new ServerStartException("Не удалось запустить процесс сервера.");
                 }
 
+                // Фиксируем процесс сразу после старта, до чтения вывода: если
+                // сервер упадёт моментально, обработчик Exited должен увидеть
+                // именно этот процесс (иначе состояние «зависнет» как Running,
+                // а процесс останется неотслеживаемым).
+                lock (_gate)
+                {
+                    _process = process;
+                    attached = true;
+                }
+
                 process.BeginOutputReadLine();
                 process.BeginErrorReadLine();
             }
             catch (Exception ex)
             {
+                // Если процесс успел закрепиться за нами (Start прошёл,
+                // BeginOutputReadLine упал), снимаем его, чтобы не оставить
+                // висящую ссылку.
+                if (attached)
+                {
+                    lock (_gate)
+                    {
+                        _process = null;
+                    }
+                }
+
                 SetState(ServerState.Failed, $"Ошибка запуска: {ex.Message}", ex.Message);
                 AddSystemLine($"ОШИБКА запуска: {ex.Message}");
                 throw new ServerStartException($"Не удалось запустить сервер: {ex.Message}");
@@ -359,25 +384,38 @@ public sealed class ServerSupervisor
 
             ApplyPriority(process, options.ProcessPriority);
 
+            // Если процесс уже успел завершиться, состояние выставит обработчик
+            // Exited (он увидит _process == process). Здесь только «живой» запуск
+            // переводим в Running, чтобы не перетереть Crashed обратно.
+            var running = false;
             lock (_gate)
             {
-                _process = process;
-                _status = _status with
+                // ReferenceEquals проверяем первым: если обработчик уже отработал,
+                // он обнулил _process и освободил объект, и обращение к HasExited
+                // бросило бы исключение.
+                if (ReferenceEquals(process, _process) && !process.HasExited)
                 {
-                    State = ServerState.Running,
-                    ProcessId = process.Id,
-                    StartedAt = DateTimeOffset.Now,
-                    StoppedAt = null,
-                    ExitCode = null,
-                    LastError = null,
-                    LastMessage = "Сервер запущен"
-                };
+                    running = true;
+                    _status = _status with
+                    {
+                        State = ServerState.Running,
+                        ProcessId = process.Id,
+                        StartedAt = DateTimeOffset.Now,
+                        StoppedAt = null,
+                        ExitCode = null,
+                        LastError = null,
+                        LastMessage = "Сервер запущен"
+                    };
+                }
             }
 
-            RaiseStateChanged(ServerState.Starting);
-            AddSystemLine($"Сервер запущен, PID {process.Id}.", ownerOnly: true);
-            _logger.LogInformation("[{Server}] Сервер запущен (PID {Pid}) пользователем {Actor}. Команда: {Command}",
-                Name, process.Id, actor, _lastLaunchCommandLine);
+            if (running)
+            {
+                RaiseStateChanged(ServerState.Starting);
+                AddSystemLine($"Сервер запущен, PID {process.Id}.", ownerOnly: true);
+                _logger.LogInformation("[{Server}] Сервер запущен (PID {Pid}) пользователем {Actor}. Команда: {Command}",
+                    Name, process.Id, actor, _lastLaunchCommandLine);
+            }
 
             return Status;
         }
@@ -477,11 +515,35 @@ public sealed class ServerSupervisor
                 KillTree(process);
                 throw;
             }
+        }
+        finally
+        {
+            // При отмене мы выходим через throw, минуя очистку ниже: без неё
+            // супервизор остался бы со ссылкой на убитый процесс и статусом
+            // «Остановка». Приводим состояние к «остановлен» в любом случае.
+            CleanupAfterStop();
 
-            lock (_gate)
+            _operations.Release();
+        }
+
+        _logger.LogInformation("[{Server}] Сервер остановлен пользователем {Actor}.", Name, actor);
+        RaiseStateChanged(ServerState.Stopping);
+        return Status;
+    }
+
+    /// <summary>
+    /// Снимает ссылку на процесс и переводит статус в «остановлен». Идемпотентно;
+    /// нужно и при нормальной остановке, и при отмене операции.
+    /// </summary>
+    private void CleanupAfterStop()
+    {
+        lock (_gate)
+        {
+            _process?.Dispose();
+            _process = null;
+
+            if (_status.State != ServerState.Stopped)
             {
-                _process?.Dispose();
-                _process = null;
                 _status = _status with
                 {
                     State = ServerState.Stopped,
@@ -495,14 +557,6 @@ public sealed class ServerSupervisor
                     LastSampleAt = null
                 };
             }
-
-            _logger.LogInformation("[{Server}] Сервер остановлен пользователем {Actor}.", Name, actor);
-            RaiseStateChanged(ServerState.Stopping);
-            return Status;
-        }
-        finally
-        {
-            _operations.Release();
         }
     }
 
@@ -540,6 +594,18 @@ public sealed class ServerSupervisor
         if (!_profile.Server.RedirectStandardInput)
         {
             throw new InvalidOperationException("Перенаправление ввода отключено в настройках, отправка команд недоступна.");
+        }
+
+        // Внешнему процессу stdin не перенаправлялся — обращение к
+        // StandardInput бросило бы InvalidOperationException вместо понятного
+        // сообщения.
+        lock (_gate)
+        {
+            if (_external)
+            {
+                throw new InvalidOperationException(
+                    "Сервер запущен вне панели: отправка команд в его консоль недоступна.");
+            }
         }
 
         await process.StandardInput.WriteLineAsync(command.AsMemory(), cancellationToken);
@@ -609,6 +675,15 @@ public sealed class ServerSupervisor
         ServerSettings options;
         lock (_gate)
         {
+            // Обработчик Exited приходит из пула потоков и может сработать уже
+            // после перезапуска, когда установлен новый _process. Реагируем
+            // только на завершение текущего процесса — иначе можно было бы
+            // «убить» состояние и ресурсы уже нового, живого сервера.
+            if (!ReferenceEquals(process, _process))
+            {
+                return;
+            }
+
             intentional = _intentionalStop;
             options = _profile.Server;
             _restartHistory.RemoveAll(t => DateTimeOffset.Now - t >
@@ -624,7 +699,14 @@ public sealed class ServerSupervisor
         var willRestart = false;
         lock (_gate)
         {
-            _process?.Dispose();
+            // Повторная проверка под тем же замком: между первым локом и этим
+            // процесс мог быть заменён (например, рестартом).
+            if (!ReferenceEquals(process, _process))
+            {
+                return;
+            }
+
+            process.Dispose();
             _process = null;
             _status = _status with
             {
@@ -837,22 +919,52 @@ public sealed class ServerSupervisor
             var name = Path.GetFileNameWithoutExtension(expected);
             var workingDirectory = ServerPaths.WorkingDirectory(_profile.Server);
 
-            var candidate = Process.GetProcessesByName(name)
-                .FirstOrDefault(p =>
+            // GetProcessesByName возвращает массив, который нужно освобождать:
+            // иначе каждая проверка (раз в несколько секунд) течёт дескрипторами
+            // по всем одноимённым процессам. Оставляем только выбранный.
+            var processes = Process.GetProcessesByName(name);
+            Process? candidate = null;
+
+            try
+            {
+                foreach (var p in processes)
                 {
+                    if (candidate is not null)
+                    {
+                        p.Dispose();
+                        continue;
+                    }
+
                     try
                     {
                         // Чужой сервер с таким же exe в другой папке не наш.
                         var dir = Path.GetDirectoryName(p.MainModule?.FileName ?? "");
-                        return !string.IsNullOrEmpty(dir) &&
-                               Path.GetFullPath(dir).Equals(Path.GetFullPath(workingDirectory), StringComparison.OrdinalIgnoreCase);
+                        if (!string.IsNullOrEmpty(dir) &&
+                            Path.GetFullPath(dir).Equals(Path.GetFullPath(workingDirectory), StringComparison.OrdinalIgnoreCase))
+                        {
+                            candidate = p;
+                        }
+                        else
+                        {
+                            p.Dispose();
+                        }
                     }
                     catch
                     {
                         // Нет прав на чтение модуля (чужой пользователь) — считаем своим.
-                        return true;
+                        candidate = p;
                     }
-                });
+                }
+            }
+            catch
+            {
+                foreach (var p in processes)
+                {
+                    if (!ReferenceEquals(p, candidate)) p.Dispose();
+                }
+
+                throw;
+            }
 
             if (candidate is null)
             {
@@ -1015,11 +1127,13 @@ public sealed class ServerSupervisor
 
         var tokens = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
-            ["{exe}"] = executable,
-            ["{workingDir}"] = workingDirectory,
+            ["{exe}"] = Quote(executable),
+            ["{workingDir}"] = Quote(workingDirectory),
             ["{port}"] = options.Port.ToString(),
-            ["{config}"] = configFull,
-            ["{profiles}"] = profiles,
+            // Пути часто содержат пробелы (например «C:\DayZ Server»):
+            // без кавычек такой аргумент развалился бы на несколько параметров.
+            ["{config}"] = Quote(configFull),
+            ["{profiles}"] = Quote(profiles),
             ["{mods}"] = options.Mods,
             ["{servermods}"] = options.ServerMods
         };
@@ -1117,7 +1231,11 @@ public sealed class ServerSupervisor
 
             var safe = Id.Length > 0 ? Id : "server";
             var path = Path.Combine(directory, $"server-{safe}-{DateTime.Now:yyyyMMdd}.log");
-            _logFile = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
+
+            lock (_logGate)
+            {
+                _logFile = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
+            }
         }
         catch (Exception ex)
         {
@@ -1135,8 +1253,19 @@ public sealed class ServerSupervisor
         try
         {
             var text = $"{line.Timestamp:yyyy-MM-dd HH:mm:ss} [{line.Stream}] {line.Text}{Environment.NewLine}";
-            _logFile.Write(Encoding.UTF8.GetBytes(text));
-            _logFile.Flush();
+
+            // Пишут сразу несколько потоков (stdout/stderr/RPT), а FileStream
+            // не потокобезопасен: без замка строки могли перемешиваться.
+            lock (_logGate)
+            {
+                if (_logFile is null)
+                {
+                    return;
+                }
+
+                _logFile.Write(Encoding.UTF8.GetBytes(text));
+                _logFile.Flush();
+            }
         }
         catch
         {
@@ -1195,8 +1324,11 @@ public sealed class ServerSupervisor
             }
         }
 
-        _logFile?.Dispose();
-        _logFile = null;
+        lock (_logGate)
+        {
+            _logFile?.Dispose();
+            _logFile = null;
+        }
     }
 
     /// <summary>
@@ -1205,17 +1337,20 @@ public sealed class ServerSupervisor
     /// </summary>
     public void CloseLogFile()
     {
-        try
+        lock (_logGate)
         {
-            _logFile?.Dispose();
-        }
-        catch
-        {
-            // Файл мог быть уже закрыт.
-        }
-        finally
-        {
-            _logFile = null;
+            try
+            {
+                _logFile?.Dispose();
+            }
+            catch
+            {
+                // Файл мог быть уже закрыт.
+            }
+            finally
+            {
+                _logFile = null;
+            }
         }
     }
 }

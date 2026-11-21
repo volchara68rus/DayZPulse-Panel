@@ -114,7 +114,13 @@ public sealed class ServerRegistry : BackgroundService
             // Убираем рантаймы удалённых серверов.
             foreach (var id in _runtimes.Keys.Where(id => profiles.All(p => p.Id != id)).ToArray())
             {
-                _runtimes.Remove(id);
+                if (_runtimes.Remove(id, out var removed))
+                {
+                    // Освобождаем файл журнала: иначе он останется открытым и
+                    // папку сервера нельзя будет удалить.
+                    try { removed.Supervisor.CloseLogFile(); } catch { /* не критично */ }
+                }
+
                 _schedules.Remove(id);
             }
 
@@ -221,8 +227,8 @@ public sealed class ServerRegistry : BackgroundService
             }
         }
 
-        var resourceTimer = new PeriodicTimer(TimeSpan.FromSeconds(3));
-        var scheduleTimer = new PeriodicTimer(TimeSpan.FromSeconds(30));
+        using var resourceTimer = new PeriodicTimer(TimeSpan.FromSeconds(3));
+        using var scheduleTimer = new PeriodicTimer(TimeSpan.FromSeconds(30));
 
         var resources = RunResourcesLoopAsync(resourceTimer, stoppingToken);
         var schedules = RunSchedulesLoopAsync(scheduleTimer, stoppingToken);

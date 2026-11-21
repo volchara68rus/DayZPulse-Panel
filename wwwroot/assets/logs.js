@@ -500,7 +500,7 @@ const Logs = (() => {
         stopFollow();
     }
 
-    return { bind, load, reset, setSettings, refresh };
+    return { bind, load, reset, stop: stopFollow, setSettings, refresh };
 })();
 
 window.Logs = Logs;

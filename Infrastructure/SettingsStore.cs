@@ -155,6 +155,15 @@ public sealed class SettingsStore
             profile.Schedule ??= [];
             profile.Tracker ??= new TrackerSettings();
 
+            // Несериализованные/пустые объекты в JSON дают null и роняют
+            // дальнейший код (Validate, LoadoutService) — нормализуем их.
+            profile.Server ??= new ServerSettings();
+            profile.Backups ??= new BackupSettings();
+            profile.ModSettings ??= new ModSettings();
+            profile.SpawnKits ??= new SpawnKits();
+            profile.ModList ??= [];
+            profile.GrantPresets ??= [];
+
             if (string.IsNullOrWhiteSpace(profile.Tracker.ServerId))
             {
                 profile.Tracker.ServerId = profile.Id;

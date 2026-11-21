@@ -47,6 +47,22 @@ public sealed class ConsoleBridge : BackgroundService
 
     private void Attach()
     {
+        // Забываем обработчики удалённых серверов: если сервер вернётся с тем
+        // же id, старые подписки на исчезнувший рантайм остались бы, а новый
+        // рантайм не подписался бы (ContainsKey уже true) — консоль замолчала.
+        var live = _registry.All.Select(r => r.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var id in _outputHandlers.Keys.Where(id => !live.Contains(id)).ToArray())
+        {
+            _outputHandlers.Remove(id);
+            _stateHandlers.Remove(id);
+
+            if (_rconHandlers.Remove(id, out var rcon))
+            {
+                _rcon.Session(id).Line -= rcon;
+            }
+        }
+
         foreach (var runtime in _registry.All)
         {
             if (_outputHandlers.ContainsKey(runtime.Id))

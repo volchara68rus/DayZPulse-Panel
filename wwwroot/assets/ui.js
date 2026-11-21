@@ -131,6 +131,7 @@ const UI = (() => {
 
         modal.dataset.action = '1';
         modal._action = action;
+        modal._onCancel = options.onCancel ?? null;
         modal.classList.add('open');
     }
 

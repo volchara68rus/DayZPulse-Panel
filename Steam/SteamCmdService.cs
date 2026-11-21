@@ -353,7 +353,12 @@ public sealed class SteamCmdService
                 {
                     if (line.Length > 0)
                     {
-                        log.AppendLine(line);
+                        // StringBuilder не потокобезопасен, а пишут в него
+                        // параллельно drain и watcher.
+                        lock (log)
+                        {
+                            log.AppendLine(line);
+                        }
                     }
                 }
             }, cancellationToken);
@@ -384,7 +389,10 @@ public sealed class SteamCmdService
                             continue;
                         }
 
-                        log.AppendLine(text);
+                        lock (log)
+                        {
+                            log.AppendLine(text);
+                        }
 
                         // "Update state (0x61) downloading, progress: 0.11 (6359205 / 5954150556)".
                         var progress = ExtractUpdateProgress(text);
@@ -523,7 +531,13 @@ public sealed class SteamCmdService
             {
                 while (await process.StandardOutput.ReadLineAsync(cancellationToken) is { } line)
                 {
-                    if (line.Length > 0) log.AppendLine(line);
+                    if (line.Length > 0)
+                    {
+                        lock (log)
+                        {
+                            log.AppendLine(line);
+                        }
+                    }
                 }
             }, cancellationToken);
 
@@ -539,7 +553,11 @@ public sealed class SteamCmdService
                     {
                         var text = line.Trim();
                         if (text.Length == 0) continue;
-                        log.AppendLine(text);
+
+                        lock (log)
+                        {
+                            log.AppendLine(text);
+                        }
 
                         var parsed = ExtractUpdateProgress(text);
                         if (parsed is not null)
@@ -783,7 +801,10 @@ public sealed class SteamCmdService
                 {
                     if (line.Length > 0)
                     {
-                        log.AppendLine(line);
+                        lock (log)
+                        {
+                            log.AppendLine(line);
+                        }
                     }
                 }
             }, cancellationToken);
@@ -808,7 +829,10 @@ public sealed class SteamCmdService
                             continue;
                         }
 
-                        log.AppendLine(text);
+                        lock (log)
+                        {
+                            log.AppendLine(text);
+                        }
 
                         // Доля загруженного архива обновления: "17,265 of 43,472 KB".
                         var percent = ExtractProgress(text);

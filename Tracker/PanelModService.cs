@@ -61,7 +61,9 @@ public sealed class PanelModService
             : _settings.Current.Steam.PanelModBaseUrl.TrimEnd('/');
 
     /// <summary>Идёт ли установка прямо сейчас.</summary>
-    public bool Busy { get; private set; }
+    public bool Busy => Volatile.Read(ref _busy) != 0;
+
+    private int _busy;
 
     /// <summary>Текущая фаза (для интерфейса).</summary>
     public string Phase { get; private set; } = "";
@@ -143,12 +145,11 @@ public sealed class PanelModService
     /// <summary>Скачивает и раскладывает мод в конкретный сервер.</summary>
     public async Task<PanelModInstallResult> InstallAsync(ServerProfile profile, CancellationToken ct)
     {
-        if (Busy)
+        if (Interlocked.Exchange(ref _busy, 1) != 0)
         {
             return new PanelModInstallResult(false, null, "Установка уже идёт.");
         }
 
-        Busy = true;
         Percent = 0;
         Phase = "Подготовка";
 
@@ -209,7 +210,7 @@ public sealed class PanelModService
         finally
         {
             try { if (Directory.Exists(tmp)) Directory.Delete(tmp, true); } catch { /* занят */ }
-            Busy = false;
+            Volatile.Write(ref _busy, 0);
         }
     }
 
@@ -218,7 +219,33 @@ public sealed class PanelModService
     {
         var target = ServerPaths.WorkingDirectory(profile.Server);
 
-        // Убираем устаревшие папки прежних сборок.
+        // Сначала убеждаемся, что в архиве есть нужные папки мода: удалять
+        // рабочие папки до проверки нельзя — при плохом архиве сервер остался
+        // бы без мода, а старые уже были бы стёрты.
+        var sources = new List<(string Folder, string Source)>();
+
+        foreach (var folder in ModFolders)
+        {
+            var source = Path.Combine(extractRoot, folder);
+            if (!Directory.Exists(source))
+            {
+                source = Directory.EnumerateDirectories(extractRoot, folder, SearchOption.AllDirectories)
+                    .FirstOrDefault() ?? "";
+            }
+
+            if (!string.IsNullOrEmpty(source) && Directory.Exists(source))
+            {
+                sources.Add((folder, source));
+            }
+        }
+
+        if (sources.Count == 0)
+        {
+            // Нечего раскладывать — прежние папки не трогаем.
+            return 0;
+        }
+
+        // Убираем устаревшие папки прежних сборок (архив проверен выше).
         foreach (var legacy in LegacyFolders)
         {
             var path = Path.Combine(target, legacy);
@@ -232,20 +259,8 @@ public sealed class PanelModService
         var keys = Path.Combine(target, "keys");
         Directory.CreateDirectory(keys);
 
-        foreach (var folder in ModFolders)
+        foreach (var (folder, source) in sources)
         {
-            var source = Path.Combine(extractRoot, folder);
-            if (!Directory.Exists(source))
-            {
-                source = Directory.EnumerateDirectories(extractRoot, folder, SearchOption.AllDirectories)
-                    .FirstOrDefault() ?? "";
-            }
-
-            if (string.IsNullOrEmpty(source) || !Directory.Exists(source))
-            {
-                continue;
-            }
-
             SyncDirectory(source, Path.Combine(target, folder));
 
             // Ключи подписи (.bikey) — в keys сервера.

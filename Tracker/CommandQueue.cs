@@ -177,32 +177,35 @@ public sealed class CommandQueue
     /// <summary>Просроченные можно удалять: они уже не влияют на мод.</summary>
     public void Expire()
     {
-        var now = DateTimeOffset.Now;
-
-        foreach (var entry in _commands.Values.ToArray())
+        lock (_gate)
         {
-            if (entry.Status == "pending" && entry.ExpiresAt <= now)
-            {
-                entry.Status = "expired";
-                entry.Message = "Команда не была забрана модом за отведённое время.";
-                entry.UpdatedAt = now;
-            }
-            else if (entry.Status == "dispatched" && entry.DispatchedAt is not null &&
-                     now - entry.DispatchedAt.Value > DispatchTimeout)
-            {
-                entry.Status = "expired";
-                entry.Message = "Мод не подтвердил выполнение команды.";
-                entry.UpdatedAt = now;
-            }
-        }
+            var now = DateTimeOffset.Now;
 
-        // Чистим завершённые старше суток, чтобы словарь не рос бесконечно.
-        var cutoff = now.AddDays(-1);
-        foreach (var entry in _commands.Values.Where(c =>
-                     c.Status is "done" or "failed" or "cancelled" or "expired" &&
-                     c.UpdatedAt is not null && c.UpdatedAt < cutoff).ToArray())
-        {
-            _commands.Remove(entry.Id);
+            foreach (var entry in _commands.Values.ToArray())
+            {
+                if (entry.Status == "pending" && entry.ExpiresAt <= now)
+                {
+                    entry.Status = "expired";
+                    entry.Message = "Команда не была забрана модом за отведённое время.";
+                    entry.UpdatedAt = now;
+                }
+                else if (entry.Status == "dispatched" && entry.DispatchedAt is not null &&
+                         now - entry.DispatchedAt.Value > DispatchTimeout)
+                {
+                    entry.Status = "expired";
+                    entry.Message = "Мод не подтвердил выполнение команды.";
+                    entry.UpdatedAt = now;
+                }
+            }
+
+            // Чистим завершённые старше суток, чтобы словарь не рос бесконечно.
+            var cutoff = now.AddDays(-1);
+            foreach (var entry in _commands.Values.Where(c =>
+                         c.Status is "done" or "failed" or "cancelled" or "expired" &&
+                         c.UpdatedAt is not null && c.UpdatedAt < cutoff).ToArray())
+            {
+                _commands.Remove(entry.Id);
+            }
         }
     }
 
