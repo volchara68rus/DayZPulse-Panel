@@ -69,51 +69,59 @@ const Logs = (() => {
         }
     }
 
-    /** Список: текущие логи + сохранённые архивы (открываются на месте). */
+    /** Список текущих логов сервера + отдельное окно архивов. */
     function renderFiles(files) {
         const box = el('logFiles');
+        if (box) {
+            clear(box);
+
+            if (!files.length) {
+                const hint = document.createElement('div');
+                hint.className = 'muted';
+                hint.style.fontSize = '12px';
+                hint.textContent = 'Логов нет. Они появятся после запуска сервера.';
+                box.appendChild(hint);
+            } else {
+                for (const file of files) {
+                    box.appendChild(fileRow({
+                        icon: kindIcon(file.kind),
+                        kind: file.kind,
+                        title: file.name,
+                        meta: `${formatBytes(file.sizeBytes)} · ${formatTime(file.modified)}`,
+                        active: file.name === current && !archiveName,
+                        onClick: () => open(file.name)
+                    }));
+                }
+            }
+        }
+
+        renderArchives();
+    }
+
+    /** Список архивов логов (отдельное окно). Клик открывает содержимое zip. */
+    function renderArchives() {
+        const box = el('logArchives');
         if (!box) return;
         clear(box);
 
-        if (!files.length && !archiveFiles.length) {
+        if (!archiveFiles.length) {
             const hint = document.createElement('div');
             hint.className = 'muted';
             hint.style.fontSize = '12px';
-            hint.textContent = 'Логов нет. Они появятся после запуска сервера.';
+            hint.textContent = 'Архивов нет.';
             box.appendChild(hint);
             return;
         }
 
-        for (const file of files) {
+        for (const file of archiveFiles) {
             box.appendChild(fileRow({
-                icon: kindIcon(file.kind),
-                kind: file.kind,
-                title: file.name,
-                meta: `${formatBytes(file.sizeBytes)} · ${formatTime(file.modified)}`,
-                active: file.name === current && !archiveName,
-                onClick: () => open(file.name)
+                icon: '📦',
+                kind: 'archive',
+                title: file.fileName,
+                meta: `${formatBytes(file.sizeBytes)} · ${formatTime(file.createdAt)}`,
+                active: file.fileName === archiveName,
+                onClick: () => openArchive(file.fileName)
             }));
-        }
-
-        // Архивы логов: клик открывает содержимое прямо из zip.
-        if (archiveFiles.length) {
-            const caption = document.createElement('div');
-            caption.className = 'muted';
-            caption.style.fontSize = '11px';
-            caption.style.margin = '8px 2px 4px';
-            caption.textContent = 'Архивы логов (открываются внутри)';
-            box.appendChild(caption);
-
-            for (const file of archiveFiles) {
-                box.appendChild(fileRow({
-                    icon: '📦',
-                    kind: 'archive',
-                    title: file.fileName,
-                    meta: `${formatBytes(file.sizeBytes)} · ${formatTime(file.createdAt)}`,
-                    active: file.fileName === archiveName,
-                    onClick: () => openArchive(file.fileName)
-                }));
-            }
         }
     }
 
@@ -147,7 +155,7 @@ const Logs = (() => {
 
     /** Список файлов внутри открытого архива + кнопка возврата. */
     function renderArchiveEntries(entries) {
-        const box = el('logFiles');
+        const box = el('logArchives');
         if (!box) return;
         clear(box);
 
@@ -155,7 +163,7 @@ const Logs = (() => {
         back.type = 'button';
         back.className = 'btn ghost sm';
         back.style.marginBottom = '8px';
-        back.textContent = '← К списку логов';
+        back.textContent = '← К списку архивов';
         back.addEventListener('click', closeArchive);
         box.appendChild(back);
 
@@ -209,6 +217,11 @@ const Logs = (() => {
 
         text('logTitle', name);
 
+        // Снимаем подсветку в окне текущих логов: активен архив.
+        for (const item of document.querySelectorAll('#logFiles .log-item')) {
+            item.classList.remove('active');
+        }
+
         try {
             const data = await App.api(apiPath(`/logs/archive/${encodeURIComponent(name)}`));
             const entries = data.entries ?? [];
@@ -227,12 +240,11 @@ const Logs = (() => {
         }
     }
 
-    /** Возвращает список к текущим логам сервера. */
+    /** Возвращает окно архивов к их списку. */
     function closeArchive() {
         archiveName = null;
         archiveEntry = null;
-        renderFiles(liveFiles);
-        if (liveFiles.length) open(liveFiles[0].name);
+        renderArchives();
     }
 
     /** Показывает файл внутри архива (читается из zip). */
@@ -241,7 +253,7 @@ const Logs = (() => {
         lastLine = '';
         text('logTitle', `${archiveName} · ${name}`);
 
-        for (const item of document.querySelectorAll('#logFiles .log-item')) {
+        for (const item of document.querySelectorAll('#logArchives .log-item')) {
             item.classList.toggle('active', item.dataset.name === name);
         }
 
@@ -257,10 +269,11 @@ const Logs = (() => {
         lastLine = '';
         text('logTitle', name);
 
-        // Подсветим активный файл.
+        // Подсветим активный файл и вернём окно архивов к их списку.
         for (const item of document.querySelectorAll('#logFiles .log-item')) {
             item.classList.toggle('active', item.dataset.name === name);
         }
+        renderArchives();
 
         await refresh();
         startFollow();
@@ -407,6 +420,7 @@ const Logs = (() => {
         try {
             const result = await App.api(apiPath('/logs/backup'), { method: 'POST' });
             App.toast('Копия создана', result.fileName, 'info', 6000);
+            await load();
         } catch (error) {
             App.toast('Не удалось создать копию', error.message, 'error');
         } finally {

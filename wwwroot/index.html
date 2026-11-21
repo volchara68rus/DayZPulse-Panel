@@ -721,8 +721,17 @@
         </div>
 
         <div class="logs-layout">
-          <!-- Список файлов -->
-          <div class="logs-list" id="logFiles"></div>
+          <!-- Два независимых списка: текущие логи и архивы. -->
+          <div class="logs-lists">
+            <div class="logs-pane">
+              <div class="logs-pane-head">Текущие логи</div>
+              <div class="logs-list" id="logFiles"></div>
+            </div>
+            <div class="logs-pane">
+              <div class="logs-pane-head">Архивы</div>
+              <div class="logs-list" id="logArchives"></div>
+            </div>
+          </div>
 
           <!-- Просмотр содержимого -->
           <div class="logs-view">

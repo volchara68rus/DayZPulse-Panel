@@ -661,8 +661,15 @@ input.locked, input[readonly].locked{
 
 /* ===================== ЛОГИ ===================== */
 .logs-layout{display:grid;grid-template-columns:280px 1fr;gap:16px;align-items:start}
+/* Две колонки списков: текущие логи и архивы — друг под другом. */
+.logs-lists{display:flex;flex-direction:column;gap:12px;min-width:0}
+.logs-pane{min-width:0}
+.logs-pane-head{
+  font-size:10.5px;font-weight:800;letter-spacing:.6px;text-transform:uppercase;
+  color:var(--txt-3);margin-bottom:6px;padding-left:2px;
+}
 .logs-list{
-  display:flex;flex-direction:column;gap:4px;max-height:70vh;overflow:auto;
+  display:flex;flex-direction:column;gap:4px;max-height:32vh;overflow:auto;
   border:1px solid var(--line);border-radius:10px;padding:6px;background:#0b1117;
 }
 .log-item{
