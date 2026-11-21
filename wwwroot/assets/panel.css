@@ -169,9 +169,6 @@ body.app{display:flex;overflow:hidden;height:100vh}
 /* Узкий экран: состояние и управление прячутся в одну кнопку-меню. */
 .head-more{display:none;gap:7px}
 .head-more .dot{flex:0 0 7px;width:7px;height:7px}
-.head-more .head-more-text{
-  max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
-}
 .head-more .caret{font-size:10px;opacity:.7}
 
 /* Пилюля выбранного сервера в шапке: видно, какой сервер открыт. */
@@ -457,6 +454,8 @@ body.app{display:flex;overflow:hidden;height:100vh}
   box-shadow:inset 0 1px 3px #00000060;
 }
 .srv-card .metrics .k{font-size:10px;color:var(--txt-3);text-transform:uppercase;letter-spacing:.6px;font-weight:800}
+/* Иконка игрока вместо слова: крупнее и без «капса»/разрядки. */
+.srv-card .metrics .k.k-icon{font-size:18px;line-height:1;letter-spacing:0;text-transform:none;filter:grayscale(.15)}
 .srv-card .metrics .v{font-size:16px;font-weight:800;margin-top:3px}
 .srv-card .foot{display:flex;gap:8px;flex-wrap:wrap}
 

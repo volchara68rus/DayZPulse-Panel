@@ -106,8 +106,9 @@
     <span class="spacer"></span>
 
     <button class="btn hide-sm admins-btn" id="btnAdmins" type="button" title="Администраторы панели">👤 Администраторы</button>
-    <span class="pill hide-sm" id="statePill"><span class="dot" id="stateDot"></span><span id="stateText">Загрузка…</span></span>
-    <span class="pill hide-sm" id="pidPill"><span>Игроков</span><b id="statPlayersOnline">0</b></span>
+    <!-- Состояние — только индикатор-точка (слова в подсказке); игроки — иконка + счётчик. -->
+    <span class="pill state-pill hide-sm" id="statePill" title="Загрузка…"><span class="dot" id="stateDot"></span></span>
+    <span class="pill hide-sm" id="pidPill" title="Игроков онлайн"><span class="pid-ic" aria-hidden="true">👤</span><b id="statPlayersOnline">0</b></span>
 
     <!-- Автоперезапуск: значок с подсказкой, клик ведёт к настройке. -->
     <button class="head-icon hide-sm" id="autoRestartBtn" type="button"
@@ -126,15 +127,14 @@
     <button class="btn ghost sm head-more" id="headMoreBtn" type="button"
             aria-haspopup="menu" aria-expanded="false" title="Состояние и управление сервером">
       <span class="dot" id="headMoreDot"></span>
-      <span class="head-more-text" id="headMoreText">—</span>
       <span class="caret" aria-hidden="true">▾</span>
     </button>
 
     <!-- Меню, которое открывает эта кнопка (fixed — не обрезается шапкой). -->
     <div class="head-menu hidden" id="headMenu" role="menu">
       <div class="head-menu-head">
-        <span class="pill" id="hmStatePill"><span class="dot" id="hmStateDot"></span><span id="hmStateText">—</span></span>
-        <span class="pill"><span>Игроков</span><b id="hmPlayers">0</b></span>
+        <span class="pill" id="hmStatePill" title="Состояние сервера"><span class="dot" id="hmStateDot"></span></span>
+        <span class="pill" title="Игроков онлайн"><span class="pid-ic" aria-hidden="true">👤</span><b id="hmPlayers">0</b></span>
       </div>
       <button class="head-menu-item" id="hmAutoRestart" type="button">
         <span class="hm-ic">⟳</span>

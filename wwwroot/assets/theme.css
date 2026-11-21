@@ -106,6 +106,16 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--acc);box
 .tag.info{background:#12243a;color:#79b8ff;border-color:#1e3a5c}
 .tag.violet{background:#221833;color:#c4a7ff;border-color:#3a2a55}
 
+/* Индикатор состояния вместо слов: цветная точка (текст — в подсказке). */
+.state-ind{
+  display:inline-flex;align-items:center;justify-content:center;
+  width:14px;height:14px;border-radius:50%;flex:0 0 14px;
+  background:var(--txt-3);box-shadow:0 0 0 3px #ffffff08;
+}
+.state-ind.on{background:var(--acc);box-shadow:0 0 8px #3fb95099}
+.state-ind.off{background:var(--red);box-shadow:0 0 8px #e5534b88}
+.state-ind.info{background:var(--amber);box-shadow:0 0 8px #d9a94a88}
+
 .pill{
   display:inline-flex;align-items:center;gap:7px;padding:6px 12px;border-radius:99px;
   background:#101820;border:1px solid var(--line);font-size:12.5px;font-weight:600;color:var(--txt-2);
@@ -123,6 +133,12 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--acc);box
 .dot.busy{background:var(--amber);box-shadow:0 0 8px var(--amber);animation:pulse 1.2s infinite}
 .dot.error{background:var(--red);box-shadow:0 0 8px var(--red)}
 @keyframes pulse{50%{opacity:.35}}
+
+/* Индикатор состояния в шапке: только точка, без слов (слова — в подсказке). */
+.pill.state-pill{padding:6px 9px;gap:0}
+.pill.state-pill .dot{width:9px;height:9px;flex:0 0 9px}
+/* Иконка игрока в счётчике онлайн. */
+.pid-ic{font-size:13px;line-height:1;filter:grayscale(.15)}
 
 /* ===================== КАРТОЧКИ ===================== */
 .card{

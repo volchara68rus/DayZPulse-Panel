@@ -128,7 +128,7 @@ function updateServerStates() {
             const dot = row.querySelector('.sdot');
             if (dot) dot.className = 'sdot ' + serverDot(item);
             const meta = row.querySelector('.sname small');
-            if (meta) meta.textContent = `${item.mapLabel ?? ''} · игроков ${item.players} · ${ApiEndpointsText(item)}`;
+            if (meta) meta.textContent = `${item.mapLabel ?? ''} · 👤 ${item.players ?? 0}`;
         }
     }
 
@@ -141,14 +141,16 @@ function updateServerStates() {
             card.classList.toggle('active', item.id === currentServerId);
             const dot = card.querySelector('.head .sdot');
             if (dot) dot.className = 'sdot ' + serverDot(item);
-            const tag = card.querySelector('.head .tag');
+
+            // Состояние — только цветной индикатор (слова в подсказке).
+            const tag = card.querySelector('.head .state-ind');
             if (tag) {
-                tag.className = 'tag ' + (item.running ? 'on' : item.state === 'Crashed' ? 'off' : 'info');
-                tag.textContent = item.stateText ?? (item.running ? 'Работает' : 'Остановлен');
+                tag.className = 'state-ind ' + (item.running ? 'on' : item.state === 'Crashed' ? 'off' : 'info');
+                tag.title = item.stateText ?? (item.running ? 'Работает' : 'Остановлен');
             }
 
             const values = [...card.querySelectorAll('.metrics .v')];
-            if (values[0]) values[0].textContent = `${item.playersAlive}/${item.players}`;
+            if (values[0]) values[0].textContent = String(item.players ?? 0);
             if (values[1]) values[1].textContent = item.trackerConnected ? 'на связи' : 'нет';
             if (values[2]) values[2].textContent = item.running ? `${(item.cpuPercent ?? 0).toFixed(0)}%` : '—';
         }
@@ -251,7 +253,7 @@ function renderSidebarServers() {
         name.textContent = item.name;
 
         const meta = document.createElement('small');
-        meta.textContent = `${item.mapLabel ?? ''} · игроков ${item.players} · ${ApiEndpointsText(item)}`;
+        meta.textContent = `${item.mapLabel ?? ''} · 👤 ${item.players ?? 0}`;
         name.appendChild(meta);
         row.appendChild(name);
 
@@ -268,12 +270,6 @@ function renderSidebarServers() {
         row.addEventListener('click', () => selectServer(item.id));
         box.appendChild(row);
     }
-}
-
-/** Краткое состояние сервера словами. */
-function ApiEndpointsText(item) {
-    if (item.stateText) return item.stateText.toLowerCase();
-    return item.running ? 'работает' : 'остановлен';
 }
 
 /** Карточки серверов на странице «Все серверы». */
@@ -339,10 +335,11 @@ function renderServerCards() {
         title.appendChild(meta);
         head.appendChild(title);
 
+        // Состояние — только индикатор-точка, без слов (текст в подсказке).
         const tag = document.createElement('span');
-        tag.className = 'tag ' + (item.running ? 'on' : item.state === 'Crashed' ? 'off' : 'info');
+        tag.className = 'state-ind ' + (item.running ? 'on' : item.state === 'Crashed' ? 'off' : 'info');
         tag.style.marginLeft = 'auto';
-        tag.textContent = item.stateText ?? (item.running ? 'Работает' : 'Остановлен');
+        tag.title = item.stateText ?? (item.running ? 'Работает' : 'Остановлен');
         head.appendChild(tag);
 
         inner.appendChild(head);
@@ -380,15 +377,16 @@ function renderServerCards() {
             // метрики
             const metrics = document.createElement('div');
             metrics.className = 'metrics';
+            // Для игроков вместо слова — иконка человечка со счётчиком.
             const metricData = [
-                ['Игроков', String(item.players)],
-                ['Мод', item.trackerConnected ? 'на связи' : 'нет'],
-                ['CPU', item.running ? `${(item.cpuPercent ?? 0).toFixed(0)}%` : '—']
+                ['👤', String(item.players ?? 0), true],
+                ['Мод', item.trackerConnected ? 'на связи' : 'нет', false],
+                ['CPU', item.running ? `${(item.cpuPercent ?? 0).toFixed(0)}%` : '—', false]
             ];
-            for (const [key, value] of metricData) {
+            for (const [key, value, isIcon] of metricData) {
                 const cell = document.createElement('div');
                 const k = document.createElement('div');
-                k.className = 'k';
+                k.className = 'k' + (isIcon ? ' k-icon' : '');
                 k.textContent = key;
                 const v = document.createElement('div');
                 v.className = 'v';
@@ -2035,11 +2033,12 @@ function applyStatus(status) {
     const kind = stateClass(status.state);
 
     $('stateDot').className = 'dot ' + kind;
-    $('statePill').className = 'pill hide-sm ' + statePillClass(status.state);
-    setText('stateText', status.stateText);
-    setText('pidValue', status.processId ?? '—');
+    $('statePill').className = 'pill state-pill hide-sm ' + statePillClass(status.state);
 
-    setText('statState', status.stateText);
+    // Слов в шапке нет — состояние видно точкой, полный текст в подсказке.
+    const stateTitle = status.stateText ?? '';
+    if ($('statePill')) $('statePill').title = stateTitle;
+    if ($('stateDot')) $('stateDot').title = stateTitle;
 
     // Игроки онлайн приходят в статусе сервера: обновляем счётчик в шапке
     // сразу, не дожидаясь захода на вкладку «Игроки».
@@ -2799,12 +2798,14 @@ function scheduleHeadCompact() {
  * значения, а обработчики навешиваем на кнопки меню отдельно.
  */
 function syncHeadMenu() {
-    setText('headMoreText', lastStatus?.stateText ?? '—');
     if ($('headMoreDot')) $('headMoreDot').className = 'dot ' + stateClass(lastStatus?.state ?? '');
 
-    setText('hmStateText', lastStatus?.stateText ?? '—');
     if ($('hmStateDot')) $('hmStateDot').className = 'dot ' + stateClass(lastStatus?.state ?? '');
-    if ($('hmStatePill')) $('hmStatePill').className = 'pill ' + statePillClass(lastStatus?.state ?? '');
+    if ($('hmStatePill')) {
+        $('hmStatePill').className = 'pill ' + statePillClass(lastStatus?.state ?? '');
+        // Слов в меню нет — состояние видно точкой, текст в подсказке.
+        $('hmStatePill').title = lastStatus?.stateText ?? '—';
+    }
     setText('hmPlayers', lastPlayerCount ?? lastStatus?.players ?? 0);
 
     const running = !!lastStatus?.running;
