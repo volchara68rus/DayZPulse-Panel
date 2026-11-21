@@ -36,6 +36,10 @@ public sealed class ServerSupervisor
     private CancellationTokenSource? _autoRestartCts;
     private FileStream? _logFile;
 
+    // Процесс найден на диске, а не запущен панелью: вывод и stdin недоступны,
+    // но состояние, ресурсы и остановка/перезапуск работают.
+    private bool _external;
+
     public ServerSupervisor(ILogger<ServerSupervisor> logger, SettingsStore settings,
         IEncodingResolver encodings, ServerProfile profile, ConsoleBuffer buffer)
     {
@@ -119,8 +123,42 @@ public sealed class ServerSupervisor
         {
             lock (_gate)
             {
-                return _process is { HasExited: false };
+                return IsAlive(_process);
             }
+        }
+    }
+
+    /// <summary>Сервер найден на диске, а не запущен панелью.</summary>
+    public bool IsExternal
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _external && IsAlive(_process);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Жив ли процесс. Обращение к чужому процессу (другой пользователь) может
+    /// бросить «Отказано в доступе» — тогда считаем, что он ещё работает:
+    /// так безопаснее, чем принять работающий сервер за остановленный.
+    /// </summary>
+    private static bool IsAlive(Process? process)
+    {
+        if (process is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            return !process.HasExited;
+        }
+        catch
+        {
+            return true;
         }
     }
 
@@ -284,6 +322,7 @@ public sealed class ServerSupervisor
             lock (_gate)
             {
                 _intentionalStop = false;
+                _external = false;
                 _lastLaunchCommandLine = $"{Quote(executable)} {commandLine}";
             }
 
@@ -362,7 +401,7 @@ public sealed class ServerSupervisor
 
             CancelAutoRestart();
 
-            if (process is null || process.HasExited)
+            if (!IsAlive(process))
             {
                 lock (_gate)
                 {
@@ -390,7 +429,15 @@ public sealed class ServerSupervisor
             var options = _profile.Server;
             SetState(ServerState.Stopping, "Остановка сервера", null);
 
-            if (options.UseStopCommand && options.RedirectStandardInput && !string.IsNullOrWhiteSpace(options.StopCommand))
+            bool external;
+            lock (_gate)
+            {
+                external = _external;
+            }
+
+            // Внешнему процессу команду в stdin не передать: его ввод не
+            // перенаправлялся панелью.
+            if (!external && options.UseStopCommand && options.RedirectStandardInput && !string.IsNullOrWhiteSpace(options.StopCommand))
             {
                 try
                 {
@@ -485,7 +532,7 @@ public sealed class ServerSupervisor
             process = _process;
         }
 
-        if (process is null || process.HasExited)
+        if (!IsAlive(process))
         {
             throw new InvalidOperationException("Сервер не запущен, отправить команду невозможно.");
         }
@@ -699,15 +746,41 @@ public sealed class ServerSupervisor
             process = _process;
         }
 
+        // Панель не запускала сервер: возможно, он был запущен раньше или извне.
+        // Пробуем найти его процесс и «подхватить», чтобы состояние и ресурсы
+        // были видны — иначе сервер выглядел бы остановленным, хотя работает.
         if (process is null)
         {
-            return;
+            TryAttachExternal();
+            lock (_gate)
+            {
+                process = _process;
+            }
+
+            if (process is null)
+            {
+                return;
+            }
         }
 
         try
         {
-            if (process.HasExited)
+            if (!IsAlive(process))
             {
+                // Внешний процесс (запущенный не панелью) не шлёт событие Exited:
+                // замечаем его завершение здесь и переводим сервер в «остановлен».
+                bool wasExternal;
+                lock (_gate)
+                {
+                    wasExternal = _external;
+                }
+
+                if (wasExternal)
+                {
+                    HandleExternalExit();
+                    return;
+                }
+
                 // Процесс завершился, но метрики в статусе остались от прошлого
                 // замера — обнуляем, иначе «Ресурсы» висели бы на последних
                 // значениях (память, потоки, CPU) при остановленном сервере.
@@ -745,6 +818,81 @@ public sealed class ServerSupervisor
         }
     }
 
+    /// <summary>
+    /// Ищет процесс сервера DayZ, запущенный не панелью, и подключается к нему:
+    /// выставляет состояние «работает», PID и время старта. Это позволяет
+    /// видеть сервер (и останавливать его) после перезапуска панели или если
+    /// сервер был запущен вручную.
+    /// </summary>
+    private void TryAttachExternal()
+    {
+        try
+        {
+            var expected = Path.GetFileName(ServerPaths.Executable(_profile.Server));
+            if (string.IsNullOrWhiteSpace(expected))
+            {
+                return;
+            }
+
+            var name = Path.GetFileNameWithoutExtension(expected);
+            var workingDirectory = ServerPaths.WorkingDirectory(_profile.Server);
+
+            var candidate = Process.GetProcessesByName(name)
+                .FirstOrDefault(p =>
+                {
+                    try
+                    {
+                        // Чужой сервер с таким же exe в другой папке не наш.
+                        var dir = Path.GetDirectoryName(p.MainModule?.FileName ?? "");
+                        return !string.IsNullOrEmpty(dir) &&
+                               Path.GetFullPath(dir).Equals(Path.GetFullPath(workingDirectory), StringComparison.OrdinalIgnoreCase);
+                    }
+                    catch
+                    {
+                        // Нет прав на чтение модуля (чужой пользователь) — считаем своим.
+                        return true;
+                    }
+                });
+
+            if (candidate is null)
+            {
+                return;
+            }
+
+            DateTimeOffset? startedAt = null;
+            try
+            {
+                startedAt = new DateTimeOffset(candidate.StartTime);
+            }
+            catch
+            {
+                // Время старта недоступно без прав.
+            }
+
+            lock (_gate)
+            {
+                _external = true;
+                _process = candidate;
+                _status = _status with
+                {
+                    State = ServerState.Running,
+                    ProcessId = candidate.Id,
+                    StartedAt = startedAt,
+                    StoppedAt = null,
+                    LastMessage = "Сервер работает (запущен вне панели)",
+                    LastError = null
+                };
+            }
+
+            AddSystemLine("Сервер DayZ уже запущен — панель подключилась к работающему процессу.");
+            _logger.LogInformation("[{Server}] Подключено к работающему серверу (PID {Pid}).", Name, candidate.Id);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "[{Server}] Не удалось найти внешний процесс сервера.", Name);
+        }
+    }
+
     /// <summary>Обнуляет метрики процесса (память, потоки, CPU) при остановке.</summary>
     private void ClearResourceMetrics()
     {
@@ -765,6 +913,39 @@ public sealed class ServerSupervisor
                 LastSampleAt = null
             };
         }
+    }
+
+    /// <summary>Внешний процесс сервера завершился: переводим в «остановлен».</summary>
+    private void HandleExternalExit()
+    {
+        ServerState previous;
+        lock (_gate)
+        {
+            if (!_external)
+            {
+                return;
+            }
+
+            previous = _status.State;
+            _external = false;
+            _process?.Dispose();
+            _process = null;
+            _status = _status with
+            {
+                State = ServerState.Stopped,
+                ProcessId = null,
+                StoppedAt = DateTimeOffset.Now,
+                LastMessage = "Сервер остановлен",
+                CpuPercent = 0,
+                WorkingSetBytes = 0,
+                PrivateBytes = 0,
+                ThreadCount = 0,
+                LastSampleAt = null
+            };
+        }
+
+        AddSystemLine("Процесс сервера завершился.");
+        RaiseStateChanged(previous);
     }
 
     // ------------------------------------------------------------- вспомогательное
@@ -916,7 +1097,7 @@ public sealed class ServerSupervisor
     {
         try
         {
-            if (!process.HasExited)
+            if (IsAlive(process))
             {
                 process.Kill(entireProcessTree: true);
             }
