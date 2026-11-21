@@ -128,7 +128,7 @@ function updateServerStates() {
             const dot = row.querySelector('.sdot');
             if (dot) dot.className = 'sdot ' + serverDot(item);
             const meta = row.querySelector('.sname small');
-            if (meta) meta.textContent = `${item.mapLabel ?? ''} · ${item.playersAlive}/${item.players} · ${ApiEndpointsText(item)}`;
+            if (meta) meta.textContent = `${item.mapLabel ?? ''} · игроков ${item.players} · ${ApiEndpointsText(item)}`;
         }
     }
 
@@ -251,7 +251,7 @@ function renderSidebarServers() {
         name.textContent = item.name;
 
         const meta = document.createElement('small');
-        meta.textContent = `${item.mapLabel ?? ''} · ${item.playersAlive}/${item.players} · ${ApiEndpointsText(item)}`;
+        meta.textContent = `${item.mapLabel ?? ''} · игроков ${item.players} · ${ApiEndpointsText(item)}`;
         name.appendChild(meta);
         row.appendChild(name);
 
@@ -381,7 +381,7 @@ function renderServerCards() {
             const metrics = document.createElement('div');
             metrics.className = 'metrics';
             const metricData = [
-                ['Игроки', `${item.playersAlive}/${item.players}`],
+                ['Игроков', String(item.players)],
                 ['Мод', item.trackerConnected ? 'на связи' : 'нет'],
                 ['CPU', item.running ? `${(item.cpuPercent ?? 0).toFixed(0)}%` : '—']
             ];
@@ -1895,14 +1895,24 @@ function discardQuickChanges() {
     renderAdvancedModal();
 }
 
-document.querySelectorAll('.subtab').forEach((tab) => {
+// Переключение вкладок настроек. Ограничиваем только их: у других подтабов
+// (резервные копии, игроки) тоже класс .subtab, но data-атрибуты иные —
+// общий обработчик прятал бы все панели настроек.
+document.querySelectorAll('#settingsSubnav .subtab').forEach((tab) => {
     tab.addEventListener('click', () => {
-        document.querySelectorAll('.subtab').forEach((t) => t.classList.toggle('active', t === tab));
-        document.querySelectorAll('.panel').forEach((panel) => {
-            panel.classList.toggle('hidden', panel.id !== 'panel-' + tab.dataset.panel);
-        });
+        activateSettingsTab(tab.dataset.panel);
     });
 });
+
+/** Делает активной вкладку настроек с указанным ключом (web/logs/steam). */
+function activateSettingsTab(name) {
+    document.querySelectorAll('#settingsSubnav .subtab').forEach((t) => {
+        t.classList.toggle('active', t.dataset.panel === name);
+    });
+    document.querySelectorAll('#view-settings .panel').forEach((panel) => {
+        panel.classList.toggle('hidden', panel.id !== 'panel-' + name);
+    });
+}
 
 /**
  * Открывает модалку настроек сервера и подсвечивает поле автоперезапуска —
@@ -4815,6 +4825,10 @@ async function loadSettings() {
     try {
         const data = await api('/settings');
         const serverData = await api(sp('/settings'));
+
+        // Настройки всегда открываются на вкладке «Панель»: иначе после
+        // переключения на другую вкладку и ухода раздел возвращался бы пустым.
+        activateSettingsTab('web');
 
         loadedSettings = { global: data, server: serverData };
         const s = serverData.server;
