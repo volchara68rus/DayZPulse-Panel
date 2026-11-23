@@ -76,10 +76,10 @@
     <!-- Системные разделы спрятаны под шестерёнку: экономим место в меню. -->
     <div class="sysmenu-wrap">
       <button class="ibtn" id="sysMenuBtn" type="button" title="Система" aria-label="Система"
-              aria-haspopup="menu" aria-expanded="false">⚙</button>
+              aria-haspopup="menu" aria-expanded="false">⚙<span class="ibtn-dot hidden" id="sysMenuDot"></span></button>
       <div class="sysmenu hidden" id="sysMenu" role="menu">
         <button type="button" data-view="service" data-tip="Служба Windows" role="menuitem">
-          <span class="ic">⚑</span>Служба Windows</button>
+          <span class="ic">⚑</span>Служба Windows<span class="menu-dot hidden" id="sysMenuUpdateBadge">обновление</span></button>
         <button type="button" data-view="settings" data-tip="Настройки" role="menuitem">
           <span class="ic">☰</span>Настройки</button>
         <button type="button" data-view="security" data-tip="Безопасность" role="menuitem">
@@ -105,10 +105,10 @@
     </button>
     <span class="spacer"></span>
 
-    <button class="btn hide-sm admins-btn" id="btnAdmins" type="button" title="Администраторы панели">👤 Администраторы</button>
+    <button class="btn hide-sm admins-btn" id="btnAdmins" type="button" title="Администраторы панели"><span class="i-person"></span> Администраторы</button>
     <!-- Состояние — только индикатор-точка (слова в подсказке); игроки — иконка + счётчик. -->
     <span class="pill state-pill hide-sm" id="statePill" title="Загрузка…"><span class="dot" id="stateDot"></span></span>
-    <span class="pill hide-sm" id="pidPill" title="Игроков онлайн"><span class="pid-ic" aria-hidden="true">👤</span><b id="statPlayersOnline">0</b></span>
+    <span class="pill hide-sm" id="pidPill" title="Игроков онлайн"><span class="i-person pid-ic" aria-hidden="true"></span><b id="statPlayersOnline">0</b></span>
 
     <!-- Автоперезапуск: значок с подсказкой, клик ведёт к настройке. -->
     <button class="head-icon hide-sm" id="autoRestartBtn" type="button"
@@ -134,7 +134,7 @@
     <div class="head-menu hidden" id="headMenu" role="menu">
       <div class="head-menu-head">
         <span class="pill" id="hmStatePill" title="Состояние сервера"><span class="dot" id="hmStateDot"></span></span>
-        <span class="pill" title="Игроков онлайн"><span class="pid-ic" aria-hidden="true">👤</span><b id="hmPlayers">0</b></span>
+        <span class="pill" title="Игроков онлайн"><span class="i-person pid-ic" aria-hidden="true"></span><b id="hmPlayers">0</b></span>
       </div>
       <button class="head-menu-item" id="hmAutoRestart" type="button">
         <span class="hm-ic">⟳</span>
@@ -145,7 +145,7 @@
         <button class="btn ghost sm" id="hmStop" type="button">■ Стоп</button>
         <button class="btn sm" id="hmRestart" type="button">⟳ Рестарт</button>
       </div>
-      <button class="head-menu-item" id="hmAdmins" type="button">👤 Администраторы</button>
+      <button class="head-menu-item" id="hmAdmins" type="button"><span class="i-person"></span> Администраторы</button>
     </div>
   </header>
 
@@ -291,7 +291,7 @@
 
       <div class="dash-bottom">
         <div class="card" style="--nh:rgba(163,113,247,.20);--nh2:#a371f7">
-          <h2><span class="ic">👥</span>Последние события игроков</h2>
+          <h2><span class="ic i-users"></span>Последние события игроков</h2>
           <div id="dashEvents" class="dash-events"></div>
         </div>
         <div class="card" style="--nh:rgba(217,169,74,.20);--nh2:#d9a94a">
@@ -1257,6 +1257,12 @@
             Панель передаёт данные без шифрования, поэтому для доступа извне
             сети используйте защищённый туннель (HTTPS) или VPN.
           </div>
+
+          <!-- Пути панели: относятся к самой панели, а не к серверу. -->
+          <div class="qc-head" style="margin-top:18px">
+            <h2><span class="ic">📁</span>Пути панели</h2>
+          </div>
+          <div class="pm-facts" id="panelPathsInfo"></div>
         </div>
 
         <!-- Логи и консоль. -->
@@ -2089,7 +2095,7 @@
 <div class="overlay" id="adminsModal">
   <div class="modal" style="max-width:880px" role="dialog" aria-modal="true" aria-labelledby="adminsTitle">
     <div class="mhead">
-      <span class="pm-avatar">👤</span>
+      <span class="pm-avatar"><span class="i-users"></span></span>
       <b id="adminsTitle">Администраторы панели</b>
       <button class="x" id="adminsX" type="button" aria-label="Закрыть">×</button>
     </div>

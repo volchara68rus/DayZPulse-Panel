@@ -595,9 +595,10 @@ public static class ApiEndpoints
 
         // Состояние обновления панели: локальная/удалённая версии, объём загрузки.
         api.MapGet("/panel-update", async (DayZPulse.Web.PanelUpdateService panel, SettingsStore settings,
-            CancellationToken ct) =>
+            bool? refresh, CancellationToken ct) =>
         {
-            var state = await panel.GetStateAsync(ct);
+            // По умолчанию отдаём кэш (дёшево); полная проверка — по ?refresh=1.
+            var state = await panel.GetStateAsync(ct, forceRefresh: refresh == true);
 
             return Results.Ok(new
             {
@@ -615,6 +616,23 @@ public static class ApiEndpoints
                 busy = state.Busy,
                 progress = state.Percent,
                 phase = state.Phase
+            });
+        });
+
+        // Лёгкая сводка для индикатора у шестерёнки: отдаёт только признак
+        // «есть обновление», из кэша, без полной проверки файлов.
+        api.MapGet("/panel-update/summary", async (DayZPulse.Web.PanelUpdateService panel,
+            CancellationToken ct) =>
+        {
+            var state = await panel.GetStateAsync(ct, forceRefresh: false);
+            var available = state.Available && !state.UpToDate && state.Writable;
+
+            return Results.Ok(new
+            {
+                available,
+                installedVersion = state.InstalledVersion,
+                remoteVersion = state.RemoteVersion,
+                changedFiles = state.ChangedFiles
             });
         });
 

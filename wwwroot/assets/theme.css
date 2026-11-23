@@ -138,7 +138,26 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--acc);box
 .pill.state-pill{padding:6px 9px;gap:0}
 .pill.state-pill .dot{width:9px;height:9px;flex:0 0 9px}
 /* Иконка игрока в счётчике онлайн. */
-.pid-ic{font-size:13px;line-height:1;filter:grayscale(.15)}
+.pid-ic{font-size:13px}
+
+/* Монохромные иконки человечка/людей. Эмодзи 👤 рисуется цветным системным
+   шрифтом (фиолетовым) и не подчиняется цвету текста, поэтому используем
+   SVG-маску, которая наследует currentColor. */
+.i-person,.i-users{
+  display:inline-block;width:1em;height:1em;vertical-align:-.14em;
+  background-color:currentColor;
+  -webkit-mask-position:center;mask-position:center;
+  -webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;
+  -webkit-mask-size:contain;mask-size:contain;
+}
+.i-person{
+  -webkit-mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='7' r='4'/%3E%3Cpath d='M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8z'/%3E%3C/svg%3E");
+  mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='7' r='4'/%3E%3Cpath d='M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8z'/%3E%3C/svg%3E");
+}
+.i-users{
+  -webkit-mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='9' cy='8' r='3.4'/%3E%3Cpath d='M2.5 20.5c0-3.6 2.9-6.5 6.5-6.5s6.5 2.9 6.5 6.5z'/%3E%3Cpath d='M16 5.2a3.2 3.2 0 0 1 0 6.3' fill='none' stroke='black' stroke-width='1.8'/%3E%3Cpath d='M17.5 14.2c3 .5 4.9 3 4.9 6.3h-5' fill='none' stroke='black' stroke-width='1.8'/%3E%3C/svg%3E");
+  mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='9' cy='8' r='3.4'/%3E%3Cpath d='M2.5 20.5c0-3.6 2.9-6.5 6.5-6.5s6.5 2.9 6.5 6.5z'/%3E%3Cpath d='M16 5.2a3.2 3.2 0 0 1 0 6.3' fill='none' stroke='black' stroke-width='1.8'/%3E%3Cpath d='M17.5 14.2c3 .5 4.9 3 4.9 6.3h-5' fill='none' stroke='black' stroke-width='1.8'/%3E%3C/svg%3E");
+}
 
 /* ===================== КАРТОЧКИ ===================== */
 .card{

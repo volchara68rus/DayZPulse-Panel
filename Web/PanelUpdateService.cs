@@ -96,6 +96,13 @@ public sealed class PanelUpdateService
     public string Phase { get; private set; } = "";
     public int Percent { get; private set; }
 
+    // Кэш состояния обновления: сводку запрашивают при каждой загрузке
+    // страницы, а полная проверка (манифест + хеши) дорогая.
+    private readonly object _cacheGate = new();
+    private PanelUpdateState? _cached;
+    private DateTimeOffset _cachedAt;
+    private static readonly TimeSpan StateTtl = TimeSpan.FromMinutes(10);
+
     /// <summary>Версия установленной панели (из сборки).</summary>
     public string InstalledVersion =>
         typeof(PanelUpdateService).Assembly.GetName().Version?.ToString() ?? "";
@@ -226,6 +233,39 @@ public sealed class PanelUpdateService
 
     public async Task<PanelUpdateState> GetStateAsync(CancellationToken ct)
     {
+        return await GetStateAsync(ct, forceRefresh: true);
+    }
+
+    /// <summary>
+    /// Состояние обновления. При <paramref name="forceRefresh"/>=false отдаёт
+    /// закэшированный результат, если он не старше TTL: браузер запрашивает
+    /// сводку при каждой загрузке страницы, а полная проверка (скачать манифест
+    /// с сайта и сверить хеши всех файлов) — дорогая.
+    /// </summary>
+    public async Task<PanelUpdateState> GetStateAsync(CancellationToken ct, bool forceRefresh)
+    {
+        lock (_cacheGate)
+        {
+            if (!forceRefresh && _cached is not null &&
+                DateTimeOffset.UtcNow - _cachedAt < StateTtl)
+            {
+                return _cached;
+            }
+        }
+
+        var state = await ComputeStateAsync(ct);
+
+        lock (_cacheGate)
+        {
+            _cached = state;
+            _cachedAt = DateTimeOffset.UtcNow;
+        }
+
+        return state;
+    }
+
+    private async Task<PanelUpdateState> ComputeStateAsync(CancellationToken ct)
+    {
         var installed = InstalledVersion;
         var manifest = await FetchManifestAsync(ct);
 
@@ -256,6 +296,15 @@ public sealed class PanelUpdateService
             Phase);
     }
 
+    /// <summary>Сбрасывает кэш состояния (после установки/проверки).</summary>
+    private void InvalidateCache()
+    {
+        lock (_cacheGate)
+        {
+            _cached = null;
+        }
+    }
+
     // -------------------------------------------------------------- установка
 
     public async Task<PanelInstallResult> InstallAsync(CancellationToken ct)
@@ -269,6 +318,7 @@ public sealed class PanelUpdateService
 
         Percent = 0;
         Phase = "Подготовка";
+        InvalidateCache();
 
         try
         {

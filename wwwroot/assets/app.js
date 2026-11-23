@@ -115,9 +115,28 @@ async function loadServers(options = {}) {
     }
 }
 
+/**
+ * Собирает содержимое для подписи сервера: «карта · [иконка] N игроков».
+ * Иконка человечка — элемент (SVG-маска), а не эмодзи: эмодзи рисуется
+ * системным шрифтом цветным и игнорирует цвет текста.
+ */
+function playerCountFragment(mapLabel, count) {
+    const frag = document.createDocumentFragment();
+    if (mapLabel) {
+        frag.appendChild(document.createTextNode(`${mapLabel} · `));
+    }
+
+    const icon = document.createElement('span');
+    icon.className = 'i-person';
+    icon.setAttribute('aria-hidden', 'true');
+    frag.appendChild(icon);
+
+    frag.appendChild(document.createTextNode(` ${count ?? 0}`));
+    return frag;
+}
+
 /** Обновляет только состояние, не трогая позиции карточек. */
-function updateServerStates() {
-    const box = $('serverList');
+function updateServerStates() {    const box = $('serverList');
     if (box) {
         const rows = [...box.querySelectorAll('.srv')];
         for (const row of rows) {
@@ -128,7 +147,10 @@ function updateServerStates() {
             const dot = row.querySelector('.sdot');
             if (dot) dot.className = 'sdot ' + serverDot(item);
             const meta = row.querySelector('.sname small');
-            if (meta) meta.textContent = `${item.mapLabel ?? ''} · 👤 ${item.players ?? 0}`;
+            if (meta) {
+                meta.textContent = '';
+                meta.appendChild(playerCountFragment(item.mapLabel ?? '', item.players));
+            }
         }
     }
 
@@ -253,7 +275,7 @@ function renderSidebarServers() {
         name.textContent = item.name;
 
         const meta = document.createElement('small');
-        meta.textContent = `${item.mapLabel ?? ''} · 👤 ${item.players ?? 0}`;
+        meta.appendChild(playerCountFragment(item.mapLabel ?? '', item.players));
         name.appendChild(meta);
         row.appendChild(name);
 
@@ -379,7 +401,7 @@ function renderServerCards() {
             metrics.className = 'metrics';
             // Для игроков вместо слова — иконка человечка со счётчиком.
             const metricData = [
-                ['👤', String(item.players ?? 0), true],
+                [null, String(item.players ?? 0), true],
                 ['Мод', item.trackerConnected ? 'на связи' : 'нет', false],
                 ['CPU', item.running ? `${(item.cpuPercent ?? 0).toFixed(0)}%` : '—', false]
             ];
@@ -387,7 +409,16 @@ function renderServerCards() {
                 const cell = document.createElement('div');
                 const k = document.createElement('div');
                 k.className = 'k' + (isIcon ? ' k-icon' : '');
-                k.textContent = key;
+
+                if (isIcon) {
+                    const icon = document.createElement('span');
+                    icon.className = 'i-person';
+                    icon.setAttribute('aria-hidden', 'true');
+                    k.appendChild(icon);
+                } else {
+                    k.textContent = key;
+                }
+
                 const v = document.createElement('div');
                 v.className = 'v';
                 v.textContent = value;
@@ -1052,10 +1083,8 @@ function connectLive() {
             case 'panel-update':
                 // Доступно обновление самой панели: отмечаем точку и, если
                 // открыт раздел службы, обновляем карточку.
-                if (message.data?.available && !message.data?.upToDate) {
-                    $('panelUpdateDot')?.classList.add('on');
-                    if (currentView === 'service') loadPanelUpdate();
-                }
+                applyPanelUpdateIndicator(message.data?.available && !message.data?.upToDate);
+                if (currentView === 'service') loadPanelUpdate();
                 break;
         }
     };
@@ -4442,14 +4471,16 @@ async function loadPaths() {
     try {
         const serverData = await api(sp('/settings'));
 
+        // Только серверные пути: каталоги данных/настроек панели относятся
+        // к самой панели и показаны в «Настройках».
         const entries = [
             ['Базовая папка сервера', serverData.paths.baseDirectory],
             ['Рабочий каталог', serverData.paths.workingDirectory],
             ['Исполняемый файл', serverData.paths.executable],
             ['Профили мода', serverData.paths.profiles],
+            ['Данные сервера', serverData.paths.serverData],
             ['Резервные копии сервера', serverData.paths.backups],
-            ['Каталог данных панели', serverData.paths.dataDirectory],
-            ['Файл настроек', serverData.paths.settingsFile]
+            ['Логи сервера', serverData.paths.logs]
         ];
 
         clearChildren(paths);
@@ -4649,15 +4680,40 @@ $('noteInput')?.addEventListener('keydown', (event) => {
 let panelUpdatePollTimer = null;
 let panelRestartNotice = null;
 
+/**
+ * Показывает/прячет индикатор «есть обновление панели»: точку на шестерёнке
+ * в сайдбаре и плашку в пункте меню «Служба Windows». Так обновление видно
+ * с любой страницы, даже если раздел службы не открыт.
+ */
+function applyPanelUpdateIndicator(available) {
+    $('sysMenuDot')?.classList.toggle('hidden', !available);
+    $('sysMenuUpdateBadge')?.classList.toggle('hidden', !available);
+    $('panelUpdateDot')?.classList.toggle('on', !!available);
+    if ($('sysMenuBtn')) {
+        $('sysMenuBtn').title = available ? 'Система · доступно обновление панели' : 'Система';
+    }
+}
+
+/** Лёгкая проверка обновления для индикатора (без полной проверки файлов). */
+async function checkPanelUpdateIndicator() {
+    try {
+        const data = await api('/panel-update/summary');
+        applyPanelUpdateIndicator(!!data.available);
+    } catch {
+        // Не критично: индикатор просто не появится.
+    }
+}
+
 /** Загружает состояние обновления панели и показывает доступность. */
 async function loadPanelUpdate() {
     const info = $('panelUpdateInfo');
     if (!info) return;
 
     try {
-        const data = await api('/panel-update');
+        const data = await api('/panel-update?refresh=1');
         const updateAvailable = data.available && !data.upToDate;
 
+        applyPanelUpdateIndicator(updateAvailable && data.writable);
         const status = !data.available
             ? 'сайт недоступен'
             : !data.writable
@@ -4693,7 +4749,6 @@ async function loadPanelUpdate() {
         const button = $('panelUpdateInstall');
         button.disabled = !updateAvailable || !data.writable || data.busy;
         button.textContent = updateAvailable ? 'Обновить панель' : 'Обновление не требуется';
-        $('panelUpdateDot').classList.toggle('on', updateAvailable && data.writable);
 
         const auto = $('panelUpdateAutoCheck');
         if (auto && document.activeElement !== auto) auto.checked = !!data.autoCheck;
@@ -4868,6 +4923,24 @@ async function loadSettings() {
         loadedSettings = { global: data, server: serverData };
         const s = serverData.server;
         const profile = serverData.profile;
+
+        // Пути панели (каталог данных, настройки, логи) — из общего /settings.
+        const panelPaths = $('panelPathsInfo');
+        if (panelPaths) {
+            const p = data.paths ?? {};
+            const entries = [
+                ['Папка панели', p.home],
+                ['Данные панели', p.data],
+                ['Файл настроек', p.settingsFile],
+                ['Логи панели', p.logs],
+                ['Исполняемый файл', p.executable]
+            ];
+
+            clearChildren(panelPaths);
+            for (const [key, value] of entries) {
+                panelPaths.appendChild(factTile(key, value, true));
+            }
+        }
 
         $('setServerColor').value = profile.color ?? '#3fb950';
         $('setServerName').value = profile.name ?? '';
@@ -5411,6 +5484,10 @@ async function runInit() {
     await loadHost();
     connectConsole();
     connectLive();
+
+    // Индикатор обновления панели у шестерёнки: проверяем при запуске и редко.
+    checkPanelUpdateIndicator();
+    setInterval(checkPanelUpdateIndicator, 6 * 60 * 60 * 1000);
 
     // Первый рендер нод: провода считаются после раскладки.
     requestAnimationFrame(() => {
