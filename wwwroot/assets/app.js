@@ -1130,7 +1130,7 @@ function loadCurrentView() {
         }
     }
     if (name === 'schedule') loadSchedule();
-    if (name === 'service') { loadService(); loadPanelUpdate(); loadPaths(); }
+    if (name === 'service') { loadService(); loadPanelUpdate(); }
     if (name === 'settings') loadSettings();
     if (name === 'security') { loadSecurity(); loadAudit(); }
     if (name === 'players') { Players.start(); Players.loadConfig(); Players.loadDatabase(); if (typeof Loadouts !== 'undefined') Loadouts.load(); }
@@ -2243,6 +2243,9 @@ async function loadDashboard() {
         updateDiskUsage(item);
 
         renderDashboardSettings(item);
+
+        // Пути относятся к серверу — показываем их на дашборде.
+        loadPaths();
 
         await loadDashboardEvents();
     } catch {
@@ -4356,12 +4359,28 @@ $('jobSave').addEventListener('click', async () => {
 
 /* ============================================================ служба */
 
+/** Собирает одну плитку «подпись — значение» (как метрики на дашборде). */
+function factTile(key, value, mono) {
+    const cell = document.createElement('div');
+    cell.className = 'pm-fact';
+    const k = document.createElement('span');
+    k.className = 'k';
+    k.textContent = key;
+    const v = document.createElement('b');
+    if (mono) v.className = 'mono';
+    v.textContent = value ?? '—';
+    v.title = value ?? '—';
+    cell.appendChild(k);
+    cell.appendChild(v);
+    return cell;
+}
+
 async function loadService() {
     try {
         const status = await api('/service/status');
 
-        // Сведения о хосте — необязательное дополнение к плиткам; тянем
-        // параллельно и не роняем страницу, если запрос не удался.
+        // Сведения о хосте — необязательное дополнение; не роняем страницу,
+        // если запрос не удался.
         let host = null;
         try {
             host = (await api('/system/info'))?.host ?? null;
@@ -4369,10 +4388,23 @@ async function loadService() {
             host = null;
         }
 
+        // Крупные карточки-статы сверху, как на дашборде.
+        setText('svcState', status.state ?? '—');
+        setText('svcStateHint', status.installed ? 'Служба установлена' : 'Служба не установлена');
+        setText('svcElevated', status.isElevated ? 'есть' : 'нет');
+
+        if (host) {
+            setText('svcHostCores', `${host.processorCount} ${host.processorCount === 1 ? 'ядро' : 'ядер'}`);
+            setText('svcHostMeta', `${host.machineName} · ${host.osArchitecture}`);
+        } else {
+            setText('svcHostCores', '—');
+            setText('svcHostMeta', 'нет данных');
+        }
+
         const info = $('serviceInfo');
         if (!info) return;
 
-        // Плитки «подпись — значение», как метрики на дашборде.
+        // Плитки «подпись — значение».
         const rows = [
             ['Установлена', status.installed ? 'да' : 'нет'],
             ['Имя службы', status.name],
@@ -4386,23 +4418,9 @@ async function loadService() {
             rows.push(['Команда', status.executablePath]);
         }
 
-        if (host) {
-            rows.push(['Компьютер', `${host.machineName} · ${host.osArchitecture} · ${host.processorCount} ядер`]);
-        }
-
         clearChildren(info);
         for (const [key, value] of rows) {
-            const cell = document.createElement('div');
-            cell.className = 'pm-fact';
-            const k = document.createElement('span');
-            k.className = 'k';
-            k.textContent = key;
-            const v = document.createElement('b');
-            v.textContent = value ?? '—';
-            v.title = value ?? '—';
-            cell.appendChild(k);
-            cell.appendChild(v);
-            info.appendChild(cell);
+            info.appendChild(factTile(key, value));
         }
 
         setText('serviceHelp', status.isElevated
@@ -4424,7 +4442,6 @@ async function loadPaths() {
     try {
         const serverData = await api(sp('/settings'));
 
-        clearChildren(paths);
         const entries = [
             ['Базовая папка сервера', serverData.paths.baseDirectory],
             ['Рабочий каталог', serverData.paths.workingDirectory],
@@ -4435,14 +4452,9 @@ async function loadPaths() {
             ['Файл настроек', serverData.paths.settingsFile]
         ];
 
+        clearChildren(paths);
         for (const [key, value] of entries) {
-            const dt = document.createElement('dt');
-            dt.textContent = key;
-            const dd = document.createElement('dd');
-            dd.className = 'mono';
-            dd.textContent = value ?? '—';
-            paths.appendChild(dt);
-            paths.appendChild(dd);
+            paths.appendChild(factTile(key, value, true));
         }
     } catch {
         // Не критично.

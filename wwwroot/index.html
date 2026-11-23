@@ -303,6 +303,15 @@
             <button class="btn" id="btnQuickBroadcast" type="button">📢 Broadcast</button>
           </div>
         </div>
+
+        <!-- Пути относятся к серверу, а не к панели: показываем их на дашборде. -->
+        <div class="card" style="--nh:rgba(53,184,196,.20);--nh2:#35b8c4">
+          <div class="qc-head">
+            <h2><span class="ic">📁</span>Пути</h2>
+            <button class="btn ghost sm" id="pathsReload" type="button">Обновить</button>
+          </div>
+          <div class="pm-facts" id="pathsInfo"></div>
+        </div>
       </div>
     </section>
 
@@ -1127,46 +1136,57 @@
 
     <!-- ==================== СЛУЖБА ==================== -->
     <section class="view" id="view-service">
-      <div class="card">
-        <div class="qc-head">
-          <h2><span class="ic">⚑</span>Служба Windows</h2>
-          <button class="btn ghost sm" id="btnReloadService" type="button">Обновить</button>
+      <!-- Верхний ряд: крупные карточки-статы, как на дашборде. -->
+      <div class="dash-stats">
+        <div class="card stat" style="--nh:rgba(63,185,80,.24);--nh2:#3fb950">
+          <span class="k">Состояние службы</span>
+          <span class="v" id="svcState">—</span>
+          <span class="muted" style="font-size:12px" id="svcStateHint">—</span>
         </div>
-        <div class="help" style="margin-bottom:14px">Автозапуск панели при загрузке Windows, без входа в систему.</div>
-        <div class="pm-facts" id="serviceInfo"></div>
-        <div class="row" style="margin-top:18px">
-          <button class="btn primary" id="btnInstallService" type="button">Установить службу</button>
-          <button class="btn" id="btnStartService" type="button">Запустить</button>
-          <button class="btn" id="btnStopService" type="button">Остановить</button>
-          <button class="btn danger" id="btnUninstallService" type="button">Удалить службу</button>
+        <div class="card stat" style="--nh:rgba(217,169,74,.24);--nh2:#d9a94a">
+          <span class="k">Права администратора</span>
+          <span class="v" id="svcElevated">—</span>
+          <span class="muted" style="font-size:12px">нужны для установки и удаления службы</span>
         </div>
-        <div class="help" id="serviceHelp">
-          Установка и удаление службы требуют запуска приложения от имени администратора.
-        </div>
-      </div>
-
-      <div class="card" style="margin-top:16px">
-        <h2><span class="ic">⏻</span>Приложение</h2>
-        <div class="row">
-          <button class="btn" id="btnRestartApp" type="button">Перезапустить приложение</button>
-          <button class="btn ghost" id="btnExportSettings" type="button">Экспорт настроек</button>
-          <button class="btn ghost" id="btnImportSettings" type="button">Импорт настроек</button>
-          <input type="file" id="importFile" accept="application/json" class="hidden">
+        <div class="card stat" style="--nh:rgba(163,113,247,.24);--nh2:#a371f7">
+          <span class="k">Компьютер</span>
+          <span class="v" id="svcHostCores">—</span>
+          <span class="muted" style="font-size:12px" id="svcHostMeta">—</span>
         </div>
       </div>
 
-      <div class="card" style="margin-top:16px">
-        <div class="qc-head">
-          <h2><span class="ic">📁</span>Пути</h2>
-          <button class="btn ghost sm" id="pathsReload" type="button">Обновить</button>
+      <div class="dash-mid">
+        <div class="card" style="--nh:rgba(63,185,80,.20);--nh2:#3fb950">
+          <div class="qc-head">
+            <h2><span class="ic">⚑</span>Служба Windows</h2>
+            <button class="btn ghost sm" id="btnReloadService" type="button">Обновить</button>
+          </div>
+          <div class="pm-facts" id="serviceInfo"></div>
+          <div class="row" style="margin-top:18px">
+            <button class="btn primary" id="btnInstallService" type="button">Установить службу</button>
+            <button class="btn" id="btnStartService" type="button">Запустить</button>
+            <button class="btn" id="btnStopService" type="button">Остановить</button>
+            <button class="btn danger" id="btnUninstallService" type="button">Удалить службу</button>
+          </div>
+          <div class="help" id="serviceHelp" style="margin-top:12px">
+            Установка и удаление службы требуют запуска приложения от имени администратора.
+          </div>
         </div>
-        <div class="help" style="margin-bottom:10px">Расположение файлов сервера и панели.</div>
-        <dl class="kv" id="pathsInfo"></dl>
+
+        <div class="card" style="--nh:rgba(74,144,217,.20);--nh2:#4a90d9">
+          <h2><span class="ic">⏻</span>Приложение</h2>
+          <div class="dash-actions">
+            <button class="btn" id="btnRestartApp" type="button">Перезапустить приложение</button>
+            <button class="btn ghost" id="btnExportSettings" type="button">Экспорт настроек</button>
+            <button class="btn ghost" id="btnImportSettings" type="button">Импорт настроек</button>
+            <input type="file" id="importFile" accept="application/json" class="hidden">
+          </div>
+        </div>
       </div>
 
       <!-- Обновление самой панели (исполняемые файлы) — по изменённым файлам,
            без установщика. Требует перезапуска, т.к. подменяются exe/dll. -->
-      <div class="card" style="margin-top:16px">
+      <div class="card" style="--nh:rgba(63,185,80,.20);--nh2:#3fb950">
         <div class="qc-head">
           <h2><span class="ic">⬆</span>Обновление панели</h2>
           <span class="qc-dirty" id="panelUpdateDot" title="Есть обновление панели"></span>
