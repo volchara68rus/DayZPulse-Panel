@@ -22,6 +22,12 @@ public sealed class ScheduleRunner
 
     private ServerProfile _profile;
 
+    /// <summary>
+    /// Допуск для суточной задачи: если панель запустилась позже указанного
+    /// времени больше чем на этот срок, «догонять» задачу не нужно.
+    /// </summary>
+    private static readonly TimeSpan DailyGrace = TimeSpan.FromMinutes(10);
+
     public ScheduleRunner(ILogger logger, ServerProfile profile, ServerSupervisor supervisor,
         BackupManager backups, Tracker.CommandQueue commands)
     {
@@ -82,8 +88,22 @@ public sealed class ScheduleRunner
 
         if (job.Mode == "interval")
         {
+            // Интервальная задача без отметки (панель только что стартовала или
+            // задача создана): не запускаем сразу, а ждём полный интервал —
+            // иначе после каждого старта панели они срабатывали бы скопом.
+            if (last is null)
+            {
+                lock (_gate)
+                {
+                    _lastRun[job.Id] = now;
+                }
+
+                SaveState();
+                return false;
+            }
+
             var interval = TimeSpan.FromMinutes(Math.Max(1, job.IntervalMinutes));
-            return last is null || now - last.Value >= interval;
+            return now - last.Value >= interval;
         }
 
         if (!TimeOnly.TryParse(job.Time, out var target))
@@ -97,7 +117,24 @@ public sealed class ScheduleRunner
             return false;
         }
 
-        return last is null || last.Value.Date < now.Date || last.Value < today.AddMinutes(-1);
+        // Время задачи уже прошло больше чем на допуск: это не «опоздание на
+        // секунды», а пропуск (панель перезапускалась). «Догонять» пачкой
+        // нельзя — иначе при каждом старте панели все суточные задачи
+        // срабатывали бы подряд (например, два перезапуска). Помечаем день
+        // отработанным и ждём следующего.
+        if (now - today > DailyGrace)
+        {
+            lock (_gate)
+            {
+                _lastRun[job.Id] = now;
+            }
+
+            SaveState();
+            return false;
+        }
+
+        // Сегодня уже запускали — не повторяем.
+        return last is null || last.Value.Date < now.Date;
     }
 
     public async Task<JobExecution> RunAsync(ScheduledJob job, string actor, CancellationToken cancellationToken)

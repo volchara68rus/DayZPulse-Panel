@@ -30,6 +30,12 @@ public sealed class RconSession : IAsyncDisposable
     private int _port;
     private string _host = "127.0.0.1";
 
+    // Сериализация подключения: без неё два одновременных вызова (цикл
+    // RconService и, например, кнопка «Переподключить») создавали два клиента
+    // и два входа в BattlEye — в консоли сервера это выглядело как шторм
+    // «RCon admin #N logged in».
+    private readonly SemaphoreSlim _connectLock = new(1, 1);
+
     private const int MaxLines = 2000;
 
     public RconSession(string serverId, ILogger logger)
@@ -91,43 +97,60 @@ public sealed class RconSession : IAsyncDisposable
     /// <summary>Подключается к RCON. Если уже подключено — ничего не делает.</summary>
     public async Task<bool> ConnectAsync(string host, int port, string password, CancellationToken ct)
     {
-        lock (_gate)
+        // Подключения сериализуем: без этого два одновременных вызова (цикл
+        // RconService и, например, кнопка «Переподключить») создавали два клиента
+        // и два входа в BattlEye. Каждый вход занимал свой слот admin #N, и в
+        // консоли сервера это выглядело как шторм «RCon admin #N logged in».
+        await _connectLock.WaitAsync(ct);
+        try
         {
-            if (_client?.IsConnected == true && _port == port && _password == password)
+            lock (_gate)
             {
+                if (_client?.IsConnected == true && _port == port &&
+                    string.Equals(_password, password ?? "", StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+
+            await DisconnectAsync();
+
+            _host = string.IsNullOrWhiteSpace(host) ? "127.0.0.1" : host;
+            _port = port;
+            _password = password ?? "";
+
+            var client = new RconClient(_host, _port, _logger);
+            client.ServerMessage += text =>
+            {
+                var line = new RconLine(DateTimeOffset.Now, text);
+                Append(line);
+            };
+
+            var ok = await client.LoginAsync(_password, TimeSpan.FromSeconds(3), ct);
+
+            if (ok)
+            {
+                lock (_gate)
+                {
+                    _client = client;
+                }
+
+                LastError = null;
+                Append(new RconLine(DateTimeOffset.Now,
+                    $"Подключено к RCON {_host}:{_port}"));
                 return true;
             }
+
+            // Вход не удался — не оставляем «висящий» клиент с открытым сокетом
+            // (он держал бы слот в BattlEye).
+            await client.DisposeAsync();
+            LastError = client.LastError;
+            return false;
         }
-
-        await DisconnectAsync();
-
-        _host = string.IsNullOrWhiteSpace(host) ? "127.0.0.1" : host;
-        _port = port;
-        _password = password ?? "";
-
-        var client = new RconClient(_host, _port, _logger);
-        client.ServerMessage += text =>
+        finally
         {
-            var line = new RconLine(DateTimeOffset.Now, text);
-            Append(line);
-        };
-
-        var ok = await client.LoginAsync(_password, TimeSpan.FromSeconds(3), ct);
-
-        lock (_gate)
-        {
-            _client = client;
+            _connectLock.Release();
         }
-
-        LastError = client.LastError;
-
-        if (ok)
-        {
-            Append(new RconLine(DateTimeOffset.Now,
-                $"Подключено к RCON {_host}:{_port}"));
-        }
-
-        return ok;
     }
 
     public async Task DisconnectAsync()

@@ -11,6 +11,8 @@ public sealed class FileLoggerProvider : ILoggerProvider
     private readonly object _gate = new();
     private readonly int _retentionDays;
     private readonly LogLevel _minimumLevel;
+    private StreamWriter? _writer;
+    private DateTime _writerDay = DateTime.MinValue;
     private bool _disposed;
 
     public FileLoggerProvider(string directory, int retentionDays = 14, LogLevel minimumLevel = LogLevel.Information)
@@ -24,7 +26,16 @@ public sealed class FileLoggerProvider : ILoggerProvider
 
     public ILogger CreateLogger(string categoryName) => new FileLogger(this, categoryName);
 
-    public void Dispose() => _disposed = true;
+    public void Dispose()
+    {
+        _disposed = true;
+
+        lock (_gate)
+        {
+            try { _writer?.Dispose(); } catch { /* закрываем как есть */ }
+            _writer = null;
+        }
+    }
 
     private bool IsDisposed => _disposed;
 
@@ -64,18 +75,38 @@ public sealed class FileLoggerProvider : ILoggerProvider
         }
 
         var line = builder.ToString();
-        var path = Path.Combine(_directory, $"app-{DateTime.Now:yyyyMMdd}.log");
+        var today = DateTime.Now.Date;
 
         try
         {
             lock (_gate)
             {
-                File.AppendAllText(path, line + Environment.NewLine, Encoding.UTF8);
+                // Держим поток открытым: AppendAllText на каждую строку заново
+                // открывал и закрывал файл. При частых логах это било по диску
+                // и тормозило приложение. Ротация — по смене суток.
+                if (_writer is null || _writerDay != today)
+                {
+                    try { _writer?.Dispose(); } catch { /* переоткрываем */ }
+
+                    var path = Path.Combine(_directory, $"app-{today:yyyyMMdd}.log");
+                    _writer = new StreamWriter(new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite), Encoding.UTF8)
+                    {
+                        AutoFlush = true
+                    };
+                    _writerDay = today;
+                }
+
+                _writer.WriteLine(line);
             }
         }
         catch
         {
             // Журналирование не должно ломать приложение.
+            lock (_gate)
+            {
+                try { _writer?.Dispose(); } catch { /* ignore */ }
+                _writer = null;
+            }
         }
     }
 

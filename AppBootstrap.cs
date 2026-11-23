@@ -95,6 +95,16 @@ public static class AppBootstrap
 
         builder.Logging.ClearProviders();
         builder.Logging.SetMinimumLevel(minimum);
+
+        // Фреймворк на уровне Information пишет КАЖДЫЙ HTTP-запрос (несколько
+        // строк на запрос). Мод с частым опросом (раз в секунду) за сутки
+        // раздувал файл лога до гигабайтов и забивал диск. Свои сообщения
+        // панели (DayZPulse.*) остаются на выбранном уровне, а шум ASP.NET и
+        // системы — только с предупреждений.
+        builder.Logging.AddFilter("Microsoft", LogLevel.Warning);
+        builder.Logging.AddFilter("System", LogLevel.Warning);
+        builder.Logging.AddFilter("Microsoft.Hosting.Lifetime", LogLevel.Information);
+
         builder.Logging.AddProvider(new FileLoggerProvider(AppPaths.LogsDirectory, loggingSettings.LogRetentionDays, minimum));
         builder.Logging.AddProvider(memoryLogProvider);
 

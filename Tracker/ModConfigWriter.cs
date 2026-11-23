@@ -192,10 +192,13 @@ public static class ModConfigWriter
                     {
                         foreach (var (key, value) in existing)
                         {
-                            // Адреса, токен и идентификатор панель контролирует сама:
-                            // их нельзя переносить из старого файла (там мог быть другой порт).
+                            // Адреса, токен, идентификатор и интервалы панель
+                            // контролирует сама: их нельзя переносить из старого
+                            // файла. Иначе значение вроде COMMAND_INTERVAL_MS=4
+                            // (опечатка/старый конфиг) навсегда вызывало бы шквал
+                            // запросов к панели и раздувало её логи.
                             if (key is "INGEST_URL" or "COMMAND_URL" or "ACK_URL" or "INVENTORY_URL" or "API_TOKEN" or "SERVER_ID"
-                                or "ENABLE_HTTP" or "ENABLE_FILE")
+                                or "ENABLE_HTTP" or "ENABLE_FILE" or "TICK_INTERVAL_MS" or "COMMAND_INTERVAL_MS")
                             {
                                 continue;
                             }
