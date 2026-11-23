@@ -1128,12 +1128,12 @@
     <!-- ==================== СЛУЖБА ==================== -->
     <section class="view" id="view-service">
       <div class="card">
-        <h2><span class="ic">⚑</span>Служба Windows</h2>
-        <div class="row between" style="margin-bottom:14px">
-          <span class="muted" style="font-size:12.5px">Автозапуск панели при загрузке Windows, без входа в систему.</span>
+        <div class="qc-head">
+          <h2><span class="ic">⚑</span>Служба Windows</h2>
           <button class="btn ghost sm" id="btnReloadService" type="button">Обновить</button>
         </div>
-        <dl class="kv" id="serviceInfo"></dl>
+        <div class="help" style="margin-bottom:14px">Автозапуск панели при загрузке Windows, без входа в систему.</div>
+        <div class="pm-facts" id="serviceInfo"></div>
         <div class="row" style="margin-top:18px">
           <button class="btn primary" id="btnInstallService" type="button">Установить службу</button>
           <button class="btn" id="btnStartService" type="button">Запустить</button>

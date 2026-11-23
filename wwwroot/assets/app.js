@@ -1130,7 +1130,7 @@ function loadCurrentView() {
         }
     }
     if (name === 'schedule') loadSchedule();
-    if (name === 'service') { loadService(); loadApplicationInfo(); loadPanelUpdate(); loadPaths(); }
+    if (name === 'service') { loadService(); loadPanelUpdate(); loadPaths(); }
     if (name === 'settings') loadSettings();
     if (name === 'security') { loadSecurity(); loadAudit(); }
     if (name === 'players') { Players.start(); Players.loadConfig(); Players.loadDatabase(); if (typeof Loadouts !== 'undefined') Loadouts.load(); }
@@ -4359,9 +4359,20 @@ $('jobSave').addEventListener('click', async () => {
 async function loadService() {
     try {
         const status = await api('/service/status');
-        const info = $('serviceInfo');
-        clearChildren(info);
 
+        // Сведения о хосте — необязательное дополнение к плиткам; тянем
+        // параллельно и не роняем страницу, если запрос не удался.
+        let host = null;
+        try {
+            host = (await api('/system/info'))?.host ?? null;
+        } catch {
+            host = null;
+        }
+
+        const info = $('serviceInfo');
+        if (!info) return;
+
+        // Плитки «подпись — значение», как метрики на дашборде.
         const rows = [
             ['Установлена', status.installed ? 'да' : 'нет'],
             ['Имя службы', status.name],
@@ -4371,23 +4382,27 @@ async function loadService() {
             ['Права администратора', status.isElevated ? 'есть' : 'нет']
         ];
 
-        for (const [key, value] of rows) {
-            const dt = document.createElement('dt');
-            dt.textContent = key;
-            const dd = document.createElement('dd');
-            dd.textContent = value ?? '—';
-            info.appendChild(dt);
-            info.appendChild(dd);
+        if (status.executablePath) {
+            rows.push(['Команда', status.executablePath]);
         }
 
-        if (status.executablePath) {
-            const dt = document.createElement('dt');
-            dt.textContent = 'Команда';
-            const dd = document.createElement('dd');
-            dd.className = 'mono';
-            dd.textContent = status.executablePath;
-            info.appendChild(dt);
-            info.appendChild(dd);
+        if (host) {
+            rows.push(['Компьютер', `${host.machineName} · ${host.osArchitecture} · ${host.processorCount} ядер`]);
+        }
+
+        clearChildren(info);
+        for (const [key, value] of rows) {
+            const cell = document.createElement('div');
+            cell.className = 'pm-fact';
+            const k = document.createElement('span');
+            k.className = 'k';
+            k.textContent = key;
+            const v = document.createElement('b');
+            v.textContent = value ?? '—';
+            v.title = value ?? '—';
+            cell.appendChild(k);
+            cell.appendChild(v);
+            info.appendChild(cell);
         }
 
         setText('serviceHelp', status.isElevated
@@ -4398,26 +4413,6 @@ async function loadService() {
         $('btnUninstallService').disabled = !status.isElevated;
     } catch (error) {
         toast('Не удалось получить состояние службы', error.message, 'error');
-    }
-}
-
-async function loadApplicationInfo() {
-    try {
-        const data = await api('/system/info');
-        const host = data.host;
-
-        if (currentView === 'security') return;
-
-        // Сводка по хосту на странице службы.
-        const info = $('serviceInfo');
-        const dt = document.createElement('dt');
-        dt.textContent = 'Компьютер';
-        const dd = document.createElement('dd');
-        dd.textContent = `${host.machineName} · ${host.osArchitecture} · ${host.processorCount} ядер`;
-        info.appendChild(dt);
-        info.appendChild(dd);
-    } catch {
-        // Не критично.
     }
 }
 
