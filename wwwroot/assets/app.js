@@ -4710,7 +4710,7 @@ async function loadPanelUpdate() {
     if (!info) return;
 
     try {
-        const data = await api('/panel-update?refresh=1');
+        const data = await api('/panel-update?refresh=true');
         const updateAvailable = data.available && !data.upToDate;
 
         applyPanelUpdateIndicator(updateAvailable && data.writable);
