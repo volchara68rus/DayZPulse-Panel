@@ -512,6 +512,95 @@ public sealed class PanelUpdateService
             File.Copy(src, tmp, overwrite: true);
             File.Move(tmp, dst, overwrite: true);
         }
+
+        // Маркер версии overlay: по нему при старте панель понимает, что
+        // overlay от другой версии (например, после установщика) и его надо
+        // сбросить — иначе старая веб-часть перекрывает свежую.
+        try
+        {
+            File.WriteAllText(MarkerPath(target), InstalledVersion, new System.Text.UTF8Encoding(false));
+        }
+        catch
+        {
+            // Маркер не критичен.
+        }
+    }
+
+    /// <summary>Файл-маркер overlay с версией панели, записавшей веб-часть.</summary>
+    public static string MarkerPath(string overlayDirectory) =>
+        Path.Combine(overlayDirectory, ".panel-version");
+
+    /// <summary>
+    /// Сбрасывает overlay веб-части, если он старше встроенной копии рядом с
+    /// программой. Нужно после установки из установщика: он обновляет только
+    /// встроенную копию (свежие файлы получают новое время), а overlay в
+    /// каталоге данных — он в приоритете — остаётся прежним и перекрывал бы
+    /// свежие страницы и скрипты. Сравнение по времени надёжнее версии:
+    /// установщик и самообновление могут иметь один номер версии.
+    /// </summary>
+    public static void ReconcileWebOverride(ILogger logger)
+    {
+        var overlay = AppPaths.WebUiOverride;
+        var embedded = AppPaths.EmbeddedWebRoot;
+
+        try
+        {
+            if (!Directory.Exists(overlay))
+            {
+                return;
+            }
+
+            // Нет встроенной копии (запуск с --data-dir в отдельный каталог) —
+            // overlay и есть источник истины, не трогаем.
+            if (!Directory.Exists(embedded))
+            {
+                return;
+            }
+
+            var marker = MarkerPath(overlay);
+            if (!File.Exists(marker))
+            {
+                if (File.GetLastWriteTimeUtc(embedded) > File.GetLastWriteTimeUtc(overlay))
+                {
+                    Directory.Delete(overlay, recursive: true);
+                    logger.LogInformation("Overlay веб-части без маркера сброшен (есть встроенная копия).");
+                }
+
+                return;
+            }
+
+            var markerAt = File.GetLastWriteTimeUtc(marker);
+            var embeddedAt = NewestWriteTime(embedded);
+
+            if (embeddedAt > markerAt)
+            {
+                Directory.Delete(overlay, recursive: true);
+                logger.LogInformation(
+                    "Overlay веб-части сброшен: встроенная копия новее ({Embedded:u} > {Marker:u}).",
+                    embeddedAt, markerAt);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Не удалось согласовать overlay веб-части.");
+        }
+    }
+
+    /// <summary>Время последнего изменения самого свежего файла в каталоге.</summary>
+    private static DateTime NewestWriteTime(string directory)
+    {
+        var newest = Directory.GetLastWriteTimeUtc(directory);
+
+        foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
+        {
+            var at = File.GetLastWriteTimeUtc(file);
+            if (at > newest)
+            {
+                newest = at;
+            }
+        }
+
+        return newest;
     }
 
     // --------------------------------------------------------------- помощник

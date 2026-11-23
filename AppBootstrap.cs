@@ -183,6 +183,12 @@ public static class AppBootstrap
 
         var app = builder.Build();
 
+        // После установки из установщика overlay в каталоге данных мог остаться
+        // от прежней версии (он в приоритете) — иначе панель отдавала бы старые
+        // страницы и скрипты. Сбрасываем его до настройки провайдеров статики.
+        DayZPulse.Web.PanelUpdateService.ReconcileWebOverride(
+            app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("DayZPulse.PanelUpdate"));
+
         // Веб-часть панели может быть обновлена вместе с кодом (см.
         // PanelUpdateService): её копия лежит в каталоге данных (ProgramData),
         // куда пишут без прав администратора. Каталог создаём заранее (пусть
