@@ -164,11 +164,12 @@ function updateServerStates() {    const box = $('serverList');
             const dot = card.querySelector('.head .sdot');
             if (dot) dot.className = 'sdot ' + serverDot(item);
 
-            // Состояние — только цветной индикатор (слова в подсказке).
-            const tag = card.querySelector('.head .state-ind');
+            // Состояние — плашка со словом, цвет по состоянию.
+            const tag = card.querySelector('.head .tag');
             if (tag) {
-                tag.className = 'state-ind ' + (item.running ? 'on' : item.state === 'Crashed' ? 'off' : 'info');
-                tag.title = item.stateText ?? (item.running ? 'Работает' : 'Остановлен');
+                tag.className = 'tag ' + serverTagClass(item);
+                tag.textContent = serverStateLabel(item);
+                tag.title = item.stateText ?? serverStateLabel(item);
             }
 
             const values = [...card.querySelectorAll('.metrics .v')];
@@ -243,6 +244,29 @@ function serverDot(server) {
     if (server.running) return 'online';
     if (server.state === 'Starting' || server.state === 'Stopping' || server.state === 'Restarting') return 'restart';
     return 'offline';
+}
+
+/** Текст состояния сервера для плашки на карточке. */
+function serverStateLabel(server) {
+    if (server.stateText) return server.stateText;
+
+    switch (server.state) {
+        case 'Running': return 'Работает';
+        case 'Starting': return 'Запускается';
+        case 'Stopping': return 'Останавливается';
+        case 'Restarting': return 'Перезапуск';
+        case 'Crashed':
+        case 'Failed': return 'Ошибка';
+        default: return server.running ? 'Работает' : 'Остановлен';
+    }
+}
+
+/** Класс плашки состояния: on — работает, warn — переход, off — ошибка, info — остановлен. */
+function serverTagClass(server) {
+    if (server.state === 'Crashed' || server.state === 'Failed') return 'off';
+    if (server.running) return 'on';
+    if (server.state === 'Starting' || server.state === 'Stopping' || server.state === 'Restarting') return 'warn';
+    return 'info';
 }
 
 /** Список серверов в боковой панели. */
@@ -339,16 +363,16 @@ function renderServerCards() {
         const inner = document.createElement('div');
         inner.className = 'inner';
 
-        // заголовок
+        // заголовок: точка состояния (цвет сервера) + имя + плашка со словом.
         const head = document.createElement('div');
         head.className = 'head';
 
         const dot = document.createElement('span');
         dot.className = 'sdot ' + serverDot(item);
-        dot.style.background = color;
         head.appendChild(dot);
 
         const title = document.createElement('div');
+        title.className = 'srv-title';
         const name = document.createElement('b');
         name.textContent = item.name;
         const meta = document.createElement('small');
@@ -357,11 +381,11 @@ function renderServerCards() {
         title.appendChild(meta);
         head.appendChild(title);
 
-        // Состояние — только индикатор-точка, без слов (текст в подсказке).
+        // Состояние — понятная плашка словами (цвет по состоянию).
         const tag = document.createElement('span');
-        tag.className = 'state-ind ' + (item.running ? 'on' : item.state === 'Crashed' ? 'off' : 'info');
-        tag.style.marginLeft = 'auto';
-        tag.title = item.stateText ?? (item.running ? 'Работает' : 'Остановлен');
+        tag.className = 'tag ' + serverTagClass(item);
+        tag.textContent = serverStateLabel(item);
+        tag.title = item.stateText ?? serverStateLabel(item);
         head.appendChild(tag);
 
         inner.appendChild(head);
@@ -396,25 +420,29 @@ function renderServerCards() {
             download.appendChild(bar);
             inner.appendChild(download);
         } else {
-            // метрики
+            // метрики: подпись + значение. Игроков показываем иконкой.
             const metrics = document.createElement('div');
             metrics.className = 'metrics';
-            // Для игроков вместо слова — иконка человечка со счётчиком.
-            const metricData = [
-                [null, String(item.players ?? 0), true],
-                ['Мод', item.trackerConnected ? 'на связи' : 'нет', false],
-                ['CPU', item.running ? `${(item.cpuPercent ?? 0).toFixed(0)}%` : '—', false]
-            ];
-            for (const [key, value, isIcon] of metricData) {
-                const cell = document.createElement('div');
-                const k = document.createElement('div');
-                k.className = 'k' + (isIcon ? ' k-icon' : '');
 
-                if (isIcon) {
+            const metricData = [
+                [null, String(item.players ?? 0), 'Игроков онлайн'],
+                ['Мод', item.trackerConnected ? 'на связи' : 'нет', 'Связь с модом'],
+                ['CPU', item.running ? `${(item.cpuPercent ?? 0).toFixed(0)}%` : '—', 'Нагрузка процессора']
+            ];
+
+            for (const [key, value, hint] of metricData) {
+                const cell = document.createElement('div');
+                cell.title = hint;
+
+                const k = document.createElement('div');
+                k.className = 'k';
+
+                if (key === null) {
                     const icon = document.createElement('span');
                     icon.className = 'i-person';
                     icon.setAttribute('aria-hidden', 'true');
                     k.appendChild(icon);
+                    k.appendChild(document.createTextNode('Игроков'));
                 } else {
                     k.textContent = key;
                 }
@@ -4388,20 +4416,58 @@ $('jobSave').addEventListener('click', async () => {
 
 /* ============================================================ служба */
 
-/** Собирает одну плитку «подпись — значение» (как метрики на дашборде). */
-function factTile(key, value, mono) {
+/**
+ * Собирает одну плитку «подпись — значение» (как метрики на дашборде).
+ * Если передан opts.path — добавляет кнопку открытия пути в проводнике.
+ */
+function factTile(key, value, mono, opts = {}) {
     const cell = document.createElement('div');
     cell.className = 'pm-fact';
     const k = document.createElement('span');
     k.className = 'k';
     k.textContent = key;
+    cell.appendChild(k);
+
+    const row = document.createElement('div');
+    row.className = 'pm-fact-val';
+
     const v = document.createElement('b');
     if (mono) v.className = 'mono';
     v.textContent = value ?? '—';
     v.title = value ?? '—';
-    cell.appendChild(k);
-    cell.appendChild(v);
+    row.appendChild(v);
+
+    if (opts.path) {
+        const open = document.createElement('button');
+        open.type = 'button';
+        open.className = 'pm-fact-open';
+        open.title = 'Открыть в проводнике';
+        open.setAttribute('aria-label', 'Открыть в проводнике');
+        open.innerHTML = '<span class="i-folder" aria-hidden="true"></span>';
+        open.addEventListener('click', (event) => {
+            event.stopPropagation();
+            openInExplorer(opts.path, open);
+        });
+        row.appendChild(open);
+    }
+
+    cell.appendChild(row);
     return cell;
+}
+
+/** Открывает путь в проводнике Windows (через панель, работает и в режиме службы). */
+async function openInExplorer(path, button) {
+    if (button) button.disabled = true;
+    try {
+        await App.api('/system/open-folder', {
+            method: 'POST',
+            body: { path, serverId: App.currentServerId }
+        });
+    } catch (error) {
+        App.toast('Не удалось открыть папку', error.message, 'error', 7000);
+    } finally {
+        if (button) button.disabled = false;
+    }
 }
 
 async function loadService() {
@@ -4485,7 +4551,7 @@ async function loadPaths() {
 
         clearChildren(paths);
         for (const [key, value] of entries) {
-            paths.appendChild(factTile(key, value, true));
+            paths.appendChild(factTile(key, value, true, { path: value }));
         }
     } catch {
         // Не критично.
@@ -4938,7 +5004,7 @@ async function loadSettings() {
 
             clearChildren(panelPaths);
             for (const [key, value] of entries) {
-                panelPaths.appendChild(factTile(key, value, true));
+                panelPaths.appendChild(factTile(key, value, true, { path: value }));
             }
         }
 

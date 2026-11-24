@@ -106,16 +106,6 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--acc);box
 .tag.info{background:#12243a;color:#79b8ff;border-color:#1e3a5c}
 .tag.violet{background:#221833;color:#c4a7ff;border-color:#3a2a55}
 
-/* Индикатор состояния вместо слов: цветная точка (текст — в подсказке). */
-.state-ind{
-  display:inline-flex;align-items:center;justify-content:center;
-  width:14px;height:14px;border-radius:50%;flex:0 0 14px;
-  background:var(--txt-3);box-shadow:0 0 0 3px #ffffff08;
-}
-.state-ind.on{background:var(--acc);box-shadow:0 0 8px #3fb95099}
-.state-ind.off{background:var(--red);box-shadow:0 0 8px #e5534b88}
-.state-ind.info{background:var(--amber);box-shadow:0 0 8px #d9a94a88}
-
 .pill{
   display:inline-flex;align-items:center;gap:7px;padding:6px 12px;border-radius:99px;
   background:#101820;border:1px solid var(--line);font-size:12.5px;font-weight:600;color:var(--txt-2);
@@ -157,6 +147,16 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--acc);box
 .i-users{
   -webkit-mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='9' cy='8' r='3.4'/%3E%3Cpath d='M2.5 20.5c0-3.6 2.9-6.5 6.5-6.5s6.5 2.9 6.5 6.5z'/%3E%3Cpath d='M16 5.2a3.2 3.2 0 0 1 0 6.3' fill='none' stroke='black' stroke-width='1.8'/%3E%3Cpath d='M17.5 14.2c3 .5 4.9 3 4.9 6.3h-5' fill='none' stroke='black' stroke-width='1.8'/%3E%3C/svg%3E");
   mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='9' cy='8' r='3.4'/%3E%3Cpath d='M2.5 20.5c0-3.6 2.9-6.5 6.5-6.5s6.5 2.9 6.5 6.5z'/%3E%3Cpath d='M16 5.2a3.2 3.2 0 0 1 0 6.3' fill='none' stroke='black' stroke-width='1.8'/%3E%3Cpath d='M17.5 14.2c3 .5 4.9 3 4.9 6.3h-5' fill='none' stroke='black' stroke-width='1.8'/%3E%3C/svg%3E");
+}
+/* Иконка папки (кнопка «открыть в проводнике»). */
+.i-folder{
+  display:inline-block;width:1em;height:1em;
+  background-color:currentColor;
+  -webkit-mask-position:center;mask-position:center;
+  -webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;
+  -webkit-mask-size:contain;mask-size:contain;
+  -webkit-mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 5.5A1.5 1.5 0 0 1 4.5 4h4.3c.5 0 .9.2 1.2.6l1.1 1.4h8.4A1.5 1.5 0 0 1 21 7.5v10A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5z'/%3E%3C/svg%3E");
+  mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 5.5A1.5 1.5 0 0 1 4.5 4h4.3c.5 0 .9.2 1.2.6l1.1 1.4h8.4A1.5 1.5 0 0 1 21 7.5v10A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5z'/%3E%3C/svg%3E");
 }
 
 /* ===================== КАРТОЧКИ ===================== */

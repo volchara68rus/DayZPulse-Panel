@@ -685,6 +685,34 @@ public static class ApiEndpoints
         // Просмотр папок для выбора прямо в браузере: работает и в режиме службы.
         api.MapGet("/system/browse", (string? path) => Results.Ok(DirectoryBrowser.Browse(path)));
 
+        // Открыть папку в проводнике Windows. Путь сверяем с известными
+        // каталогами сервера и панели: произвольный путь открывать нельзя
+        // (иначе через панель можно было бы показать на сервере что угодно).
+        api.MapPost("/system/open-folder", (OpenFolderRequest? request,
+            ServerRegistry registry, AuditLog audit, HttpContext ctx) =>
+        {
+            var requested = (request?.Path ?? "").Trim();
+            if (requested.Length == 0)
+            {
+                return Results.BadRequest(new { error = "Не указан путь." });
+            }
+
+            if (!IsOpenablePath(request?.ServerId, requested, registry))
+            {
+                return Results.BadRequest(new { error = "Этот путь открывать нельзя." });
+            }
+
+            var result = ExplorerLauncher.OpenFolder(requested);
+
+            if (!result.Ok)
+            {
+                return Results.BadRequest(new { error = result.Error ?? "Не удалось открыть папку." });
+            }
+
+            audit.Write(Actor(ctx), "system.open-folder", requested, null);
+            return Results.Ok(new { ok = true });
+        });
+
         // Создание папки из окна выбора.
         api.MapPost("/system/mkdir", (MakeDirRequest? request) =>
         {
@@ -1400,6 +1428,66 @@ public static class ApiEndpoints
     private static string Actor(HttpContext ctx) =>
         ctx.Items.TryGetValue("actor", out var value) && value is string actor ? actor : "неизвестно";
 
+    /// <summary>
+    /// Разрешён ли показ пути в проводнике. Открывать произвольный путь с
+    /// сервера нельзя: сверяем с известными каталогами сервера и панели.
+    /// </summary>
+    private static bool IsOpenablePath(string? serverId, string path, ServerRegistry registry)
+    {
+        string full;
+        try
+        {
+            full = Path.GetFullPath(path);
+        }
+        catch
+        {
+            return false;
+        }
+
+        var allowed = new List<string>();
+
+        var runtime = registry.Get(serverId);
+        if (runtime is not null)
+        {
+            var server = runtime.ServerSettings;
+            allowed.Add(ServerPaths.BaseDirectory(server));
+            allowed.Add(ServerPaths.WorkingDirectory(server));
+            allowed.Add(ServerPaths.DataDirectory(server));
+        }
+
+        // Каталоги панели.
+        allowed.Add(AppPaths.BaseDirectory);
+        allowed.Add(AppPaths.DataRoot);
+        allowed.Add(AppPaths.LogsDirectory);
+
+        foreach (var root in allowed)
+        {
+            if (string.IsNullOrWhiteSpace(root))
+            {
+                continue;
+            }
+
+            string rootFull;
+            try
+            {
+                rootFull = Path.GetFullPath(root)
+                    .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            }
+            catch
+            {
+                continue;
+            }
+
+            // Путь должен совпадать с корнем или лежать внутри него.
+            if (full.Equals(rootFull, StringComparison.OrdinalIgnoreCase) ||
+                full.StartsWith(rootFull + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
     private static string? Remote(HttpContext ctx) => ctx.Connection.RemoteIpAddress?.ToString();
 
     public sealed record ServerCreateRequest(string? Name, string? Id, int? Port, string? Color, string? Directory, string? Map);
@@ -1425,6 +1513,7 @@ public static class ApiEndpoints
     public sealed record NoteRequest(string? Text);
     public sealed record PickFolderRequest(string? Path, string? Title);
     public sealed record MakeDirRequest(string? Parent, string? Name);
+    public sealed record OpenFolderRequest(string? Path, string? ServerId);
     public sealed record AutoCheckRequest(bool Enabled);
     public sealed record OwnerSetupRequest(string? Username, string? Password, string? PasswordConfirm,
         string? ServerDirectory, int? WebPort);

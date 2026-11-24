@@ -462,17 +462,24 @@ body.app{display:flex;overflow:hidden;height:100vh}
 .srv-card .inner{position:relative;z-index:1;padding:16px}
 .srv-card .head{display:flex;align-items:center;gap:10px;margin-bottom:14px}
 .srv-card .head .sdot{width:11px;height:11px;flex:0 0 11px}
-.srv-card .head b{font-size:15px}
+.srv-card .srv-title{flex:1;min-width:0}
+.srv-card .head b{font-size:15px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .srv-card .head small{display:block;color:var(--txt-3);font-size:11.5px;font-weight:500}
+.srv-card .head .tag{flex:0 0 auto;margin-left:auto}
 .srv-card .metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:14px}
 .srv-card .metrics div{
+  display:flex;flex-direction:column;justify-content:center;gap:4px;
+  height:64px;
   background:#0c1218;border:1px solid var(--line);border-radius:9px;padding:9px;text-align:center;
   box-shadow:inset 0 1px 3px #00000060;
 }
-.srv-card .metrics .k{font-size:10px;color:var(--txt-3);text-transform:uppercase;letter-spacing:.6px;font-weight:800}
-/* Иконка игрока вместо слова: крупнее и без «капса»/разрядки. */
-.srv-card .metrics .k.k-icon{font-size:18px;line-height:1;letter-spacing:0;text-transform:none;color:var(--txt-2)}
-.srv-card .metrics .v{font-size:16px;font-weight:800;margin-top:3px}
+.srv-card .metrics .k{
+  font-size:10px;color:var(--txt-3);text-transform:uppercase;letter-spacing:.6px;font-weight:800;
+  display:flex;align-items:center;justify-content:center;gap:5px;min-height:16px;
+}
+/* Иконка игрока в подписи метрики: заметная, в цвет чуть ярче подписи. */
+.srv-card .metrics .k .i-person{width:15px;height:15px;color:var(--txt-2)}
+.srv-card .metrics .v{font-size:15px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .srv-card .foot{display:flex;gap:8px;flex-wrap:wrap}
 
 /* загрузка сервера DayZ прямо в карточке */
@@ -1260,6 +1267,18 @@ input.locked, input[readonly].locked{
 }
 .pm-fact .k{color:var(--txt-3);font-size:11px;text-transform:uppercase;letter-spacing:.4px;font-weight:700}
 .pm-fact b{font-size:13.5px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Строка «значение + кнопка открытия» под подписью. */
+.pm-fact-val{display:flex;align-items:center;gap:6px;min-width:0}
+.pm-fact-val b{flex:1;min-width:0}
+.pm-fact-open{
+  flex:0 0 auto;display:grid;place-items:center;
+  width:26px;height:26px;padding:0;cursor:pointer;
+  background:#131c25;border:1px solid var(--line);border-radius:7px;color:var(--txt-3);
+  transition:border-color .15s,background .15s,color .15s;
+}
+.pm-fact-open:hover:not(:disabled){background:#1a2531;border-color:var(--line-2);color:var(--txt)}
+.pm-fact-open:disabled{opacity:.5;cursor:default}
+.pm-fact-open .i-folder{width:14px;height:14px}
 
 /* Последние события игрока в карточке. */
 .pm-events{
