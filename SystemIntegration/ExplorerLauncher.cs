@@ -7,19 +7,25 @@ namespace DayZPulse.SystemIntegration;
 /// <summary>
 /// Открывает папку (или выделяет файл) в проводнике Windows.
 ///
-/// Тонкость: панель обычно работает службой Windows (сессия 0), и запущенный
-/// из неё <c>explorer.exe</c> пользователь не увидит — окно откроется в
-/// невидимой сессии службы. Поэтому в режиме службы процесс запускается в
-/// сессии активного пользователя через <c>CreateProcessAsUser</c> с его
-/// токеном (<c>WTSQueryUserToken</c>). В режиме трея (интерактивный процесс)
-/// достаточно обычного запуска.
+/// Тонкость: панель обычно работает службой Windows (сессия 0). Окно, открытое
+/// из сессии службы, пользователь не видит, а <c>SetForegroundWindow</c> из
+/// чужой сессии не сработает. Поэтому:
+///   1. служба запускает НАШ exe в сессии активного пользователя командой
+///      <c>reveal-folder --folder=&lt;путь&gt;</c> (CreateProcessAsUser/WithToken);
+///   2. уже этот процесс (он в пользовательской сессии, на его рабочем столе)
+///      открывает проводник и выводит окно на передний план.
+/// В режиме трея (интерактивный процесс) шаг 1 не нужен — открываем сразу.
 /// </summary>
 public static class ExplorerLauncher
 {
     /// <summary>Результат попытки открыть папку.</summary>
     public sealed record Result(bool Ok, string? Error);
 
-    public static Result OpenFolder(string path)
+    /// <summary>
+    /// Открывает путь в проводнике. Если вызов пришёл из службы (не
+    /// интерактивный процесс) — перезапускает наш exe в сессии пользователя.
+    /// </summary>
+    public static Result OpenFolder(string path, bool inUserSession = false)
     {
         if (string.IsNullOrWhiteSpace(path))
         {
@@ -36,14 +42,13 @@ public static class ExplorerLauncher
             return new Result(false, "Некорректный путь: " + ex.Message);
         }
 
-        // Выделяем файл в его папке; для каталога просто открываем его.
+        // Выделяем файл в его папке; для каталога открываем сам каталог.
         var isFile = File.Exists(full);
-        var isDir = Directory.Exists(full);
 
-        if (!isFile && !isDir)
+        if (!isFile && !Directory.Exists(full))
         {
-            // Папки может ещё не быть (например, логи создаются позже) —
-            // открываем ближайший существующий родитель.
+            // Папки может ещё не быть (логи создаются позже) — открываем
+            // ближайший существующий родитель.
             var parent = NearestExisting(full);
             if (parent is null)
             {
@@ -51,24 +56,18 @@ public static class ExplorerLauncher
             }
 
             full = parent;
-            isDir = true;
+            isFile = false;
         }
 
-        var arguments = isFile ? $"/select,\"{full}\"" : $"\"{full}\"";
-
-        // Сначала пробуем сессию активного пользователя: это верный путь для
-        // режима службы. Если не вышло (трея нет / нет прав) — обычный запуск.
-        if (TryLaunchInActiveSession(arguments, out var sessionError))
+        // Из службы (сессия 0) окно пользователю не показать: перезапускаем
+        // наш exe в сессии пользователя, и уже он открывает проводник.
+        if (!inUserSession && !Environment.UserInteractive)
         {
-            return new Result(true, null);
+            return RelaunchInUserSession(full);
         }
 
-        if (TryLaunchHere(arguments, out var hereError))
-        {
-            return new Result(true, null);
-        }
-
-        return new Result(false, hereError ?? sessionError ?? "Не удалось открыть проводник.");
+        // Здесь мы уже на рабочем столе пользователя — открываем и выводим окно.
+        return ShowExplorer(full, isFile);
     }
 
     private static string? NearestExisting(string path)
@@ -88,10 +87,16 @@ public static class ExplorerLauncher
         return null;
     }
 
-    // ------------------------------------------------------ интерактивный запуск
+    // -------------------------------------------------- интерактивное открытие
 
-    private static bool TryLaunchHere(string arguments, out string? error)
+    private static Result ShowExplorer(string full, bool isFile)
     {
+        var arguments = isFile ? $"/select,\"{full}\"" : $"\"{full}\"";
+
+        // Разрешаем любому процессу вывести окно на передний план: иначе
+        // Windows (foreground lock) оставила бы проводник за браузером.
+        try { AllowSetForegroundWindow(ASFW_ANY); } catch { /* не критично */ }
+
         try
         {
             var psi = new ProcessStartInfo
@@ -102,34 +107,104 @@ public static class ExplorerLauncher
             };
 
             Process.Start(psi);
-            error = null;
-            return true;
         }
         catch (Exception ex)
         {
-            error = ex.Message;
-            return false;
+            return new Result(false, "Не удалось открыть проводник: " + ex.Message);
+        }
+
+        // Проводник открывается за браузером — поднимаем его окно и разворачиваем.
+        var target = isFile ? Path.GetDirectoryName(full) : full;
+        BringExplorerToFront(target);
+
+        return new Result(true, null);
+    }
+
+    /// <summary>
+    /// Ищет окно проводника для этого пути и выводит его на передний план.
+    /// Окна explorer.exe переиспользуются, поэтому ищем по заголовку сегмента
+    /// пути, а если не нашли — берём последнее созданное окно проводника.
+    /// </summary>
+    private static void BringExplorerToFront(string? path)
+    {
+        var target = (path ?? "").TrimEnd('\\', '/');
+        var leaf = Path.GetFileName(target);
+
+        // Даём проводнику время создать/переиспользовать окно.
+        for (var attempt = 0; attempt < 12; attempt++)
+        {
+            IntPtr match = IntPtr.Zero;
+            IntPtr lastCabinet = IntPtr.Zero;
+
+            EnumWindows((hwnd, _) =>
+            {
+                if (!IsWindowVisible(hwnd))
+                {
+                    return true;
+                }
+
+                var cls = ClassName(hwnd);
+                if (!string.Equals(cls, "CabinetWClass", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+
+                lastCabinet = hwnd;
+
+                if (leaf.Length > 0 &&
+                    Title(hwnd).Contains(leaf, StringComparison.OrdinalIgnoreCase))
+                {
+                    match = hwnd;
+                    return false;
+                }
+
+                return true;
+            }, IntPtr.Zero);
+
+            var hwndTarget = match != IntPtr.Zero ? match : lastCabinet;
+
+            if (hwndTarget != IntPtr.Zero)
+            {
+                // Разворачиваем и выводим вперёд; SwitchToThisWindow — надёжный
+                // обход foreground-lock, если SetForegroundWindow не сработал.
+                ShowWindow(hwndTarget, SW_RESTORE);
+                try { SetForegroundWindow(hwndTarget); } catch { /* не критично */ }
+                try { SwitchToThisWindow(hwndTarget, true); } catch { /* не критично */ }
+                return;
+            }
+
+            Thread.Sleep(120);
         }
     }
 
-    // -------------------------------------------------- запуск в сессии пользователя
-
-    private static bool TryLaunchInActiveSession(string arguments, out string? error)
+    private static string ClassName(IntPtr hwnd)
     {
-        error = null;
+        var buffer = new System.Text.StringBuilder(256);
+        GetClassName(hwnd, buffer, buffer.Capacity);
+        return buffer.ToString();
+    }
 
-        // Интерактивный процесс (трей) — обычный запуск уже сработал бы, но и
-        // здесь он попадёт в нужную сессию.
-        if (Environment.UserInteractive)
+    private static string Title(IntPtr hwnd)
+    {
+        var buffer = new System.Text.StringBuilder(512);
+        GetWindowText(hwnd, buffer, buffer.Capacity);
+        return buffer.ToString();
+    }
+
+    // -------------------------------------------- перезапуск в сессии пользователя
+
+    private static Result RelaunchInUserSession(string full)
+    {
+        var exe = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(exe))
         {
-            return false;
+            return new Result(false, "Не удалось определить путь к панели.");
         }
 
         var sessionId = WTSGetActiveConsoleSessionId();
         if (sessionId == 0xFFFFFFFF)
         {
-            error = "Нет активной пользовательской сессии.";
-            return false;
+            return new Result(false, "Нет активной пользовательской сессии.");
         }
 
         IntPtr token = IntPtr.Zero;
@@ -137,18 +212,16 @@ public static class ExplorerLauncher
 
         try
         {
-            // Токен интерактивного пользователя в сессии. LocalSystem имеет
-            // нужную привилегию SeTcbPrivilege, поэтому вызов проходит.
+            // Токен интерактивного пользователя в сессии. У LocalSystem есть
+            // нужная привилегия SeTcbPrivilege, поэтому вызов проходит.
             if (!WTSQueryUserToken(sessionId, out token))
             {
-                error = "Не удалось получить токен пользователя: " +
-                        new Win32Exception(Marshal.GetLastWin32Error()).Message;
-                return false;
+                return new Result(false, "Не удалось получить токен пользователя: " +
+                    new Win32Exception(Marshal.GetLastWin32Error()).Message);
             }
 
             if (!CreateEnvironmentBlock(out environment, token, false))
             {
-                // Без окружения процесс тоже стартует — просто не критично.
                 environment = IntPtr.Zero;
             }
 
@@ -158,64 +231,45 @@ public static class ExplorerLauncher
                 lpDesktop = "winsta0\\default"
             };
 
-            // CREATE_UNICODE_ENVIRONMENT обязателен, раз передаём блок
-            // окружения из CreateEnvironmentBlock (иначе он трактуется как ANSI).
+            // CREATE_UNICODE_ENVIRONMENT обязателен, раз передаём блок окружения.
             const uint CREATE_UNICODE_ENVIRONMENT = 0x00000400;
-            var commandLine = $"explorer.exe {arguments}";
+            var commandLine = $"\"{exe}\" reveal-folder --folder=\"{full}\"";
 
-            // Служба LocalSystem: нужны привилегии назначения primary-токена и
-            // квот — они у неё есть, но выключены по умолчанию.
+            // Служба LocalSystem: привилегии назначения primary-токена и квот
+            // у неё есть, но выключены по умолчанию.
             EnablePrivilege("SeAssignPrimaryTokenPrivilege");
             EnablePrivilege("SeIncreaseQuotaPrivilege");
 
             var created = CreateProcessAsUser(
-                token,
-                null,
-                commandLine,
-                IntPtr.Zero,
-                IntPtr.Zero,
-                false,
-                CREATE_UNICODE_ENVIRONMENT,
-                environment,
-                null,
-                ref si,
-                out var pi);
+                token, null, commandLine,
+                IntPtr.Zero, IntPtr.Zero, false,
+                CREATE_UNICODE_ENVIRONMENT, environment, null,
+                ref si, out var pi);
 
             if (!created)
             {
                 // Резервный путь: CreateProcessWithTokenW обходится только
-                // привилегией SeImpersonate (у службы включена), поэтому
-                // работает даже если токен-привилегии недоступны.
+                // привилегией SeImpersonate (у службы включена).
                 created = CreateProcessWithTokenW(
-                    token,
-                    0,
-                    null,
-                    commandLine,
-                    CREATE_UNICODE_ENVIRONMENT,
-                    environment,
-                    null,
-                    ref si,
-                    out pi);
+                    token, 0, null, commandLine,
+                    CREATE_UNICODE_ENVIRONMENT, environment, null,
+                    ref si, out pi);
             }
 
             if (!created)
             {
-                error = "Не удалось запустить проводник в сессии пользователя: " +
-                        new Win32Exception(Marshal.GetLastWin32Error()).Message;
-                return false;
+                return new Result(false, "Не удалось открыть папку в сессии пользователя: " +
+                    new Win32Exception(Marshal.GetLastWin32Error()).Message);
             }
 
-            // Закрываем дескрипторы созданного процесса: сам процесс продолжит
-            // работу, а панель не будет держать лишние ссылки.
             try { CloseHandle(pi.hProcess); } catch { /* не критично */ }
             try { CloseHandle(pi.hThread); } catch { /* не критично */ }
 
-            return true;
+            return new Result(true, null);
         }
         catch (Exception ex)
         {
-            error = ex.Message;
-            return false;
+            return new Result(false, ex.Message);
         }
         finally
         {
@@ -264,6 +318,35 @@ public static class ExplorerLauncher
         public int dwProcessId;
         public int dwThreadId;
     }
+
+    private const uint ASFW_ANY = 0xFFFFFFFF;
+    private const int SW_RESTORE = 9;
+
+    private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr hWnd, System.Text.StringBuilder lpClassName, int nMaxCount);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowText(IntPtr hWnd, System.Text.StringBuilder lpString, int nMaxCount);
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern void SwitchToThisWindow(IntPtr hWnd, bool fAltTab);
+
+    [DllImport("user32.dll")]
+    private static extern bool AllowSetForegroundWindow(uint dwProcessId);
 
     [DllImport("kernel32.dll")]
     private static extern uint WTSGetActiveConsoleSessionId();
@@ -320,6 +403,9 @@ public static class ExplorerLauncher
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool CloseHandle(IntPtr hObject);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
 
     [StructLayout(LayoutKind.Sequential)]
     private struct LUID
@@ -389,7 +475,4 @@ public static class ExplorerLauncher
             }
         }
     }
-
-    [DllImport("kernel32.dll")]
-    private static extern IntPtr GetCurrentProcess();
 }

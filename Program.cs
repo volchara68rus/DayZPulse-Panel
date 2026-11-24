@@ -45,6 +45,7 @@ internal static class Program
                 "start-service" => RunServiceCommandAsync(StartServiceAsync).GetAwaiter().GetResult(),
                 "stop-service" => RunServiceCommandAsync(StopServiceAsync).GetAwaiter().GetResult(),
                 "open" => OpenPanel(options),
+                "reveal-folder" => RevealFolder(options),
                 _ => RunHost(options)
             };
         }
@@ -194,6 +195,22 @@ internal static class Program
         return 0;
     }
 
+    /// <summary>
+    /// Открывает папку в проводнике и выводит её окно на передний план.
+    /// Запускается в сессии пользователя (служба не может показать окно
+    /// в его сессии), поэтому здесь уже можно поднять окно и дать фокус.
+    /// </summary>
+    private static int RevealFolder(CommandLineOptions options)
+    {
+        var path = options.FolderPath;
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return 1;
+        }
+
+        return SystemIntegration.ExplorerLauncher.OpenFolder(path, inUserSession: true).Ok ? 0 : 1;
+    }
+
     private static async Task<int> InstallServiceAsync(CommandLineOptions options)
     {
         using var factory = LoggerFactory.Create(logging => logging.AddSimpleConsole(o => o.SingleLine = true));
@@ -334,10 +351,12 @@ internal static class Program
           DayZPulse start-service            запустить установленную службу
           DayZPulse stop-service             остановить установленную службу
           DayZPulse service-status           показать состояние службы
+          DayZPulse reveal-folder --folder=<путь>   открыть папку в проводнике (в сессии пользователя)
 
         Параметры:
           --port=<номер>                     переопределить порт веб-интерфейса
           --data-dir=<путь>                  каталог данных (настройки, логи, резервные копии)
+          --folder=<путь>                    папка для reveal-folder
           --no-browser                       не открывать браузер при старте
           --help, -h, /?                     эта справка
           --version, -v                      версия приложения
@@ -356,6 +375,7 @@ internal sealed class CommandLineOptions
     public int? Port { get; private init; }
     public string? DataDirectory { get; private init; }
     public string? ServiceArguments { get; private init; }
+    public string? FolderPath { get; private init; }
     public string[] Raw { get; private init; } = [];
 
     public string[] ToArray() => Raw;
@@ -371,6 +391,7 @@ internal sealed class CommandLineOptions
         int? port = null;
         string? dataDir = null;
         string? serviceArgs = null;
+        string? folder = null;
 
         foreach (var raw in args)
         {
@@ -396,6 +417,9 @@ internal sealed class CommandLineOptions
                     continue;
                 case "open":
                     command = "open";
+                    continue;
+                case "reveal-folder":
+                    command = "reveal-folder";
                     continue;
                 case "--service" or "-service":
                     service = true;
@@ -428,6 +452,12 @@ internal sealed class CommandLineOptions
                 continue;
             }
 
+            if (lower.StartsWith("--folder=", StringComparison.Ordinal))
+            {
+                folder = TrimQuotes(arg[9..]);
+                continue;
+            }
+
             if (lower.StartsWith("--service-args=", StringComparison.Ordinal))
             {
                 serviceArgs = TrimQuotes(arg[15..]);
@@ -445,6 +475,7 @@ internal sealed class CommandLineOptions
             Port = port,
             DataDirectory = dataDir,
             ServiceArguments = serviceArgs,
+            FolderPath = folder,
             Raw = args
         };
     }

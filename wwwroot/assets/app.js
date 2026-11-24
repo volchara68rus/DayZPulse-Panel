@@ -2362,7 +2362,6 @@ function renderDashboardSettings(item) {
 
     // Список серверов отдаёт эти поля на верхнем уровне объекта.
     const rows = [
-        ['Папка', item?.baseDirectory || '—'],
         ['Порт', item?.port ? String(item.port) : '—'],
         ['Карта', item?.mapLabel || '—']
     ];
@@ -4549,8 +4548,19 @@ async function loadPaths() {
             ['Логи сервера', serverData.paths.logs]
         ];
 
-        clearChildren(paths);
+        // Скрываем повторы: например, «рабочий каталог» пуст и совпадает
+        // с базовой папкой — показывать одно и то же дважды не нужно.
+        const seen = new Set();
+        const visible = [];
         for (const [key, value] of entries) {
+            const norm = String(value ?? '').trim().replace(/[\\/]+$/, '').toLowerCase();
+            if (!norm || seen.has(norm)) continue;
+            seen.add(norm);
+            visible.push([key, value]);
+        }
+
+        clearChildren(paths);
+        for (const [key, value] of visible) {
             paths.appendChild(factTile(key, value, true, { path: value }));
         }
     } catch {
@@ -5002,8 +5012,13 @@ async function loadSettings() {
                 ['Исполняемый файл', p.executable]
             ];
 
+            // Без повторов: если значения совпадут, покажем одно.
+            const seen = new Set();
             clearChildren(panelPaths);
             for (const [key, value] of entries) {
+                const norm = String(value ?? '').trim().replace(/[\\/]+$/, '').toLowerCase();
+                if (!norm || seen.has(norm)) continue;
+                seen.add(norm);
                 panelPaths.appendChild(factTile(key, value, true, { path: value }));
             }
         }
