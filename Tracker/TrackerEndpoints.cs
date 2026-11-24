@@ -658,7 +658,12 @@ public static class TrackerEndpoints
                 modConfigExists = mod.Exists,
                 // Установлен ли мод: определяет, показывать ли карточку связи.
                 modInstalled = status.Installed,
-                modSource = status.Source
+                modSource = status.Source,
+
+                // Полная настройка античита (схема + текущие значения) для модалки.
+                antiCheat = AntiCheatConfigService.IsInstalled(runtime.Profile)
+                    ? AntiCheatConfigService.Describe(runtime.Profile)
+                    : null
             });
         });
 
@@ -689,6 +694,37 @@ public static class TrackerEndpoints
                 ok = true,
                 token = rotate ? registry.Get(serverId)?.Profile.Tracker.ApiToken : null
             });
+        });
+
+        // Сохранение настроек аддона античита (пороги, очки, журнал) в его config.json.
+        api.MapPost("/servers/{serverId}/tracker/anticheat", (Dictionary<string, JsonElement> values, string serverId,
+            ServerRegistry registry, AuditLog audit, HttpContext ctx) =>
+        {
+            var runtime = Require(registry, serverId);
+
+            // JsonElement → простые значения (строка/число/bool).
+            var plain = new Dictionary<string, object?>(StringComparer.Ordinal);
+            foreach (var (key, element) in values ?? [])
+            {
+                plain[key] = element.ValueKind switch
+                {
+                    JsonValueKind.True => true,
+                    JsonValueKind.False => false,
+                    JsonValueKind.Number => element.GetDouble(),
+                    JsonValueKind.String => element.GetString(),
+                    _ => null
+                };
+            }
+
+            var error = AntiCheatConfigService.Save(runtime.Profile, plain);
+
+            if (error is not null)
+            {
+                return Results.BadRequest(new { error });
+            }
+
+            audit.Write(Actor(ctx), "tracker.anticheat", $"{plain.Count} полей", null);
+            return Results.Ok(new { ok = true });
         });
 
         api.MapGet("/servers/{serverId}/tracker/players", (string serverId, bool? online, ServerRegistry registry,

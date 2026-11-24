@@ -2349,17 +2349,21 @@ const Players = (() => {
             // Карточка «Связь с модом» видна только если мод установлен.
             renderTrackerCard(config);
 
+            // Настройки связи — в модалке.
             el('trackerEnabled').checked = !!config.enabled;
             el('trackerServerId').value = config.serverId ?? '';
             el('trackerStale').value = config.staleSeconds ?? 30;
             el('trackerRetention').value = config.retentionDays ?? 14;
             el('trackerAutoConfig').checked = !!config.autoConfigureMod;
             el('trackerProfiles').value = config.profilesDirectory ?? '';
+            text('trackerEnabledState', config.enabled ? 'включён' : 'выключен');
             text('trackerState', config.connected ? 'мод на связи' : 'нет данных');
             const stateTag = el('trackerStateTag');
             stateTag.className = 'tag ' + (config.connected ? 'on' : 'off');
             stateTag.textContent = config.connected ? 'на связи' : 'нет связи';
-            text('trackerLastIngest', config.lastIngest ? fmtTime(config.lastIngest) : '—');
+
+            // Полная настройка античита (схема с описаниями + значения).
+            renderAntiCheat(config.antiCheat);
 
             // Карточку «Моды» заполняет модуль Mods.
             if (typeof Mods !== 'undefined') Mods.setTracker(config);
@@ -2368,6 +2372,133 @@ const Players = (() => {
         }
 
         await loadLaunch();
+    }
+
+    /* --------------------------------------------------------- античит */
+
+    // Схема и текущие значения полей античита (из /tracker/config).
+    let antiCheatFields = [];
+    let antiCheatValues = {};
+
+    /** Рисует секцию античита в модалке (по схеме с описаниями). */
+    function renderAntiCheat(fields) {
+        const box = el('antiCheatBody');
+        const section = el('trackerAntiCheat');
+        if (!box || !section) return;
+
+        antiCheatFields = Array.isArray(fields) ? fields : [];
+
+        // Аддон не найден — секцию прячем.
+        if (antiCheatFields.length === 0) {
+            section.classList.add('hidden');
+            return;
+        }
+
+        section.classList.remove('hidden');
+        antiCheatValues = {};
+        clear(box);
+
+        let group = '';
+        for (const field of antiCheatFields) {
+            if (field.group && field.group !== group) {
+                group = field.group;
+                const head = document.createElement('div');
+                head.className = 'adv-group';
+                head.textContent = group;
+                box.appendChild(head);
+            }
+
+            antiCheatValues[field.key] = field.value;
+            box.appendChild(antiCheatRow(field));
+        }
+    }
+
+    /** Одна строка настройки античита: подпись + контрол + описание «?». */
+    function antiCheatRow(field) {
+        const item = document.createElement('div');
+        item.className = 'adv-item';
+
+        const row = document.createElement('div');
+        row.className = 'adv-field';
+
+        const label = document.createElement('label');
+        label.textContent = field.label;
+        row.appendChild(label);
+
+        if (field.kind === 'bool') {
+            row.classList.add('adv-bool');
+
+            const sw = document.createElement('label');
+            sw.className = 'sw';
+            const cb = document.createElement('input');
+            cb.type = 'checkbox';
+            cb.dataset.acKey = field.key;
+            cb.checked = field.value === true;
+            sw.appendChild(cb);
+            sw.appendChild(document.createElement('span'));
+            row.appendChild(sw);
+        } else if (field.kind === 'select') {
+            const select = document.createElement('select');
+            select.dataset.acKey = field.key;
+            for (const opt of field.options ?? []) {
+                const [value, title] = String(opt).split('|');
+                const o = document.createElement('option');
+                o.value = value;
+                o.textContent = title ?? value;
+                select.appendChild(o);
+            }
+            select.value = String(field.value ?? '');
+            row.appendChild(select);
+        } else {
+            const input = document.createElement('input');
+            input.type = 'number';
+            input.dataset.acKey = field.key;
+            input.value = field.value ?? '';
+            if (field.min !== null && field.min !== undefined) input.min = field.min;
+            if (field.max !== null && field.max !== undefined) input.max = field.max;
+            if (field.kind === 'float') input.step = 'any';
+            row.appendChild(input);
+        }
+
+        item.appendChild(row);
+
+        // Пояснение со значком «?» — как в «Расширенных настройках».
+        const desc = document.createElement('div');
+        desc.className = 'adv-desc';
+        const mark = document.createElement('span');
+        mark.className = 'adv-q';
+        mark.textContent = '?';
+        mark.title = field.desc ?? '';
+        const textNode = document.createElement('span');
+        textNode.textContent = field.desc ?? '';
+        desc.appendChild(mark);
+        desc.appendChild(textNode);
+        item.appendChild(desc);
+
+        return item;
+    }
+
+    /** Собирает значения античита из модалки и сохраняет в config.json аддона. */
+    async function saveAntiCheat() {
+        if (!antiCheatFields.length) return true;
+
+        const body = {};
+        for (const field of antiCheatFields) {
+            const input = el('antiCheatBody')?.querySelector(`[data-ac-key="${field.key}"]`);
+            if (!input) continue;
+
+            if (field.kind === 'bool') body[field.key] = !!input.checked;
+            else if (field.kind === 'select') body[field.key] = Number(input.value);
+            else body[field.key] = input.value === '' ? null : Number(input.value);
+        }
+
+        try {
+            await App.api(apiPath('/tracker/anticheat'), { method: 'POST', body });
+            return true;
+        } catch (error) {
+            App.toast('Античит не сохранён', error.message, 'error', 9000);
+            return false;
+        }
     }
 
     /* --------------------------------------------- параметры запуска */
@@ -2591,14 +2722,19 @@ const Players = (() => {
             el('trackerCardMissing')?.classList.toggle('hidden', installed);
             el('trackerCardSettings')?.classList.toggle('hidden', !installed);
         }
+    }
 
-        text('modConfigPath2', config.modConfigPath || '—');
-        text('modLaunchMods', config.modLaunchMods || '—');
+    function openTrackerSettings() {
+        el('trackerSettingsModal')?.classList.add('open');
+    }
+
+    function closeTrackerSettings() {
+        el('trackerSettingsModal')?.classList.remove('open');
     }
 
     async function saveConfig() {
         try {
-            const result = await App.api(apiPath('/tracker/config'), {
+            await App.api(apiPath('/tracker/config'), {
                 method: 'POST',
                 body: {
                     enabled: el('trackerEnabled').checked,
@@ -2609,7 +2745,12 @@ const Players = (() => {
                     profilesDirectory: el('trackerProfiles').value.trim()
                 }
             });
-            App.toast('Сохранено', 'Настройки трекера обновлены.', 'info');
+
+            // Отдельно — настройки античита (свой config.json аддона).
+            const acOk = await saveAntiCheat();
+
+            App.toast('Сохранено', acOk ? 'Настройки связи и античита обновлены.' : 'Настройки связи обновлены.', 'info');
+            el('trackerSettingsModal')?.classList.remove('open');
             loadConfig();
         } catch (error) {
             App.toast('Не удалось сохранить', error.message, 'error');
@@ -2752,6 +2893,11 @@ const Players = (() => {
         el('trackerSave')?.addEventListener('click', saveConfig);
         el('trackerRotate')?.addEventListener('click', rotateToken);
         el('trackerCardInstall')?.addEventListener('click', () => App.showView('mods'));
+        el('trackerSettingsOpen')?.addEventListener('click', openTrackerSettings);
+        el('trackerSettingsX')?.addEventListener('click', closeTrackerSettings);
+        el('trackerSettingsModal')?.addEventListener('click', (event) => {
+            if (event.target.id === 'trackerSettingsModal') closeTrackerSettings();
+        });
         el('modsOpenConfig')?.addEventListener('click', () => App.showView('configs'));
 
         el('launchSave')?.addEventListener('click', saveLaunch);

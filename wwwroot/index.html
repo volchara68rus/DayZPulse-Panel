@@ -491,11 +491,13 @@
         </span>
       </div>
 
-      <!-- Связь с модом: показывается только если мод установлен на сервере. -->
+      <!-- Связь с модом: показывается только если мод установлен на сервере.
+           Здесь — краткая сводка; сами настройки — в модалке «Настройки…». -->
       <div class="config-cards">
       <div class="card hidden" id="trackerCard">
         <div class="qc-head">
           <h2><span class="ic">⚙</span>Связь с модом</h2>
+          <button class="btn ghost sm" id="trackerSettingsOpen" type="button">Настройки…</button>
         </div>
 
         <!-- Мод не установлен: предлагаем установить. -->
@@ -506,43 +508,27 @@
           <button class="btn primary" id="trackerCardInstall" type="button">Установить мод</button>
         </div>
 
-        <!-- Мод установлен: настройки связи. -->
+        <!-- Мод установлен: краткая сводка связи. -->
         <div id="trackerCardSettings" class="hidden">
-          <div class="form-grid">
-            <div class="field">
-              <label for="trackerServerId">Идентификатор сервера</label>
-              <input type="text" id="trackerServerId" spellcheck="false" maxlength="48" placeholder="dayz">
+          <div class="pm-facts">
+            <div class="pm-fact">
+              <span class="k">Состояние связи</span>
+              <span class="pm-fact-val"><span class="tag off" id="trackerStateTag">нет связи</span></span>
             </div>
-            <div class="field">
-              <label for="trackerStale">Считать данные устаревшими, с</label>
-              <input type="number" id="trackerStale" min="5" max="600">
+            <div class="pm-fact">
+              <span class="k">Приём данных</span>
+              <span class="pm-fact-val"><b id="trackerEnabledState">выключен</b></span>
             </div>
-            <div class="field">
-              <label for="trackerRetention">Хранить историю, дней</label>
-              <input type="number" id="trackerRetention" min="1" max="365">
+            <div class="pm-fact" style="grid-column:1/-1">
+              <span class="k">Токен мода</span>
+              <span class="pm-fact-val"><b class="mono" id="trackerToken">—</b></span>
             </div>
-            <div class="field">
-              <label for="trackerProfiles">Каталог profiles (пусто = рабочий каталог)</label>
-              <input type="text" id="trackerProfiles" spellcheck="false">
+            <div class="pm-fact" style="grid-column:1/-1">
+              <span class="k">config.json мода</span>
+              <span class="pm-fact-val"><b class="mono" id="trackerModPath">—</b></span>
             </div>
           </div>
-
-          <dl class="kv" style="margin:14px 0">
-            <dt>Состояние связи</dt><dd><span class="tag off" id="trackerStateTag">нет связи</span></dd>
-            <dt>Токен мода</dt><dd class="mono" id="trackerToken">—</dd>
-            <dt>config.json мода</dt><dd class="mono" id="trackerModPath">—</dd>
-          </dl>
-
-          <div style="display:flex;flex-direction:column;gap:10px;margin-bottom:14px">
-            <label class="check"><input type="checkbox" id="trackerEnabled"> Принимать данные от мода</label>
-            <label class="check"><input type="checkbox" id="trackerAutoConfig"> Автоматически писать config.json в профили сервера</label>
-          </div>
-
-          <div class="row">
-            <button class="btn primary sm" id="trackerSave" type="button">Сохранить настройки связи</button>
-            <button class="btn sm" id="trackerRotate" type="button">Создать новый токен</button>
-          </div>
-          <div class="help" id="trackerState">—</div>
+          <div class="help" id="trackerState" style="margin-top:12px">—</div>
         </div>
       </div>
 
@@ -2048,6 +2034,71 @@
     </div>
     <div class="mfoot">
       <button class="btn primary" id="modSettingsSave" type="button">Сохранить</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ НАСТРОЙКИ СВЯЗИ С МОДОМ (трекер + античит) ============ -->
+<div class="overlay" id="trackerSettingsModal">
+  <div class="modal adv-modal" role="dialog" aria-modal="true" aria-labelledby="trackerSettingsTitle">
+    <div class="mhead">
+      <span class="adv-icon">⚙</span>
+      <b id="trackerSettingsTitle">Настройки связи с модом</b>
+      <button class="x" id="trackerSettingsX" type="button" aria-label="Закрыть">×</button>
+    </div>
+
+    <div class="mbody">
+      <!-- Связь панели с модом DayZPulse Core. -->
+      <div class="adv-group">Mод DayZPulse (связь с панелью)</div>
+      <div class="form-grid">
+        <label class="field"><span>Идентификатор сервера</span>
+          <input type="text" id="trackerServerId" spellcheck="false" maxlength="48" placeholder="dayz">
+          <span class="help">Имя сервера в панели. Тем же именем подписаны команды и данные — менять нужно и в config.json мода.</span>
+        </label>
+        <label class="field"><span>Считать данные устаревшими, с</span>
+          <input type="number" id="trackerStale" min="5" max="600">
+          <span class="help">Если мод молчит дольше — панель считает сервер offline (пропадает «связь с модом»).</span>
+        </label>
+        <label class="field"><span>Хранить историю игроков, дней</span>
+          <input type="number" id="trackerRetention" min="1" max="365">
+          <span class="help">Сколько панель хранит треки, события и статистику игроков.</span>
+        </label>
+        <label class="field"><span>Каталог profiles (пусто = рабочий каталог)</span>
+          <input type="text" id="trackerProfiles" spellcheck="false">
+          <span class="help">Папка, где DayZ хранит профили (logs, .ADM, настройки мода). Обычно оставляют пустой.</span>
+        </label>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:10px;margin:14px 0">
+        <label class="check"><input type="checkbox" id="trackerEnabled"> Принимать данные от мода
+          <span class="help">Общий выключатель трекера: без него игроки, карта и события не работают.</span></label>
+        <label class="check"><input type="checkbox" id="trackerAutoConfig"> Автоматически писать config.json в профили сервера
+          <span class="help">Панель сама обновляет адрес и токен в config.json мода перед запуском сервера.</span></label>
+      </div>
+
+      <dl class="kv" style="margin:0 0 14px">
+        <dt>Токен мода</dt><dd class="mono" id="trackerToken">—</dd>
+        <dt>config.json мода</dt><dd class="mono" id="trackerModPath">—</dd>
+      </dl>
+
+      <!-- Античит: появляется только если аддон @DayZPulseAntiCheat найден. -->
+      <div id="trackerAntiCheat" class="hidden">
+        <div class="adv-group" style="margin-top:8px">Античит @DayZPulseAntiCheat</div>
+        <div class="help" style="margin-bottom:12px">
+          Пороги проверок движения и боя. Это серверная проверка того, что клиент и так присылает
+          (позиции, попадания) — ESP и аим через память клиента ей не поймать.
+        </div>
+        <div id="antiCheatBody"></div>
+      </div>
+
+      <div class="help" id="trackerState" style="margin-top:12px">—</div>
+    </div>
+
+    <div class="mfoot">
+      <span class="qc-dirty-text" id="trackerSettingsNote">изменений нет</span>
+      <span class="spacer" style="flex:1"></span>
+      <button class="btn ghost" id="trackerRotate" type="button">Создать новый токен</button>
+      <button class="btn primary" id="trackerSave" type="button">Сохранить</button>
     </div>
   </div>
 </div>
