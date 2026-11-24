@@ -51,6 +51,13 @@ public sealed class EngineMetricsService
     /// <summary>Синхронизация: читатели (HTTP) и писатель (цикл опроса).</summary>
     private readonly object _gate = new();
 
+    // История метрик для графиков (FPS, память, игроки). Точка на каждый
+    // значимый опрос RPT; храним последние N — этого хватает для «спарклайна».
+    private readonly Dictionary<string, List<EngineSample>> _history = new(StringComparer.OrdinalIgnoreCase);
+
+    private const int MaxHistory = 240;
+    private static readonly TimeSpan HistoryInterval = TimeSpan.FromSeconds(30);
+
     /// <summary>
     /// Полный сброс: смещение чтения, привязка к файлу и последние метрики.
     /// Вызывается при остановке (данные прошлого запуска больше не актуальны)
@@ -63,6 +70,16 @@ public sealed class EngineMetricsService
             _offsets.Remove(serverId);
             _fileByServer.Remove(serverId);
             _latest.Remove(serverId);
+            _history.Remove(serverId);
+        }
+    }
+
+    /// <summary>История метрик для графиков (может быть пустой).</summary>
+    public IReadOnlyList<EngineSample> History(string serverId)
+    {
+        lock (_gate)
+        {
+            return _history.TryGetValue(serverId, out var list) ? list.ToArray() : [];
         }
     }
 
@@ -153,6 +170,21 @@ public sealed class EngineMetricsService
                 {
                     metrics.At = DateTimeOffset.Now;
                     _latest[serverId] = metrics;
+
+                    // Точку истории пишем не чаще HistoryInterval — иначе
+                    // график заполнялся бы шумом от частых опросов RPT.
+                    var list = _history.TryGetValue(serverId, out var existing) ? existing : [];
+                    if (list.Count == 0 || metrics.At - list[^1].At >= HistoryInterval)
+                    {
+                        list.Add(new EngineSample(metrics.At, metrics.Fps, metrics.MemoryBytes,
+                            metrics.Players, metrics.InfectedTotal, metrics.AnimalsTotal));
+                        while (list.Count > MaxHistory)
+                        {
+                            list.RemoveAt(0);
+                        }
+
+                        _history[serverId] = list;
+                    }
                 }
             }
         }
@@ -309,3 +341,7 @@ public sealed class EngineMetrics
     /// <summary>Независимая копия: объект мутируется при каждом опросе RPT.</summary>
     public EngineMetrics Clone() => (EngineMetrics)MemberwiseClone();
 }
+
+/// <summary>Одна точка истории метрик движка — для графиков на дашборде.</summary>
+public sealed record EngineSample(
+    DateTimeOffset At, float Fps, long MemoryBytes, int Players, int Infected, int Animals);

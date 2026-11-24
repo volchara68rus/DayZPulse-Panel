@@ -2294,7 +2294,7 @@ async function loadDashboard() {
         setText('dashThreadsVal', data.threadCount > 0 ? `${data.threadCount}` : '—');
 
         // Метрики движка из лога: те же данные, что показывает #monitor.
-        renderEngineMetrics(data.engine, data.running);
+        renderEngineMetrics(data.engineHistory, data.running);
 
         // Ресурсы: диск — заполнение тома, где лежит сервер.
         updateDiskUsage(item);
@@ -2316,41 +2316,85 @@ async function loadDashboard() {
  * Панель читает их из лога сервера, поэтому данные приходят с задержкой
  * в несколько секунд (движок пишет их с заданным интервалом).
  */
-function renderEngineMetrics(engine, running) {
-    if (!engine) {
-        for (const id of ['dashEngineFps', 'dashEngineMem', 'dashEnginePlayers',
-            'dashEngineZombies', 'dashEngineAnimals']) {
-            setText(id, '—');
-        }
-        setText('dashEngineAt', '');
+/** Рисует графики метрик движка: FPS и память (по истории из дашборда). */
+function renderEngineMetrics(history, running) {
+    const samples = Array.isArray(history) ? history : [];
 
-        const hint = $('dashEngineHint');
-        if (hint) {
-            hint.textContent = running
-                ? 'Данные появятся через несколько секунд: панель включает запись метрик при запуске сервера.'
-                : 'Запустите сервер — метрики появятся автоматически.';
-        }
+    drawMetricChart('dashFpsChart', 'dashFpsNow', 'dashFpsFrom', 'dashFpsTo',
+        samples, (s) => s.fps, '#3fb950', (v) => `${Math.round(v)} fps`);
+
+    drawMetricChart('dashMemChart', 'dashMemNow', 'dashMemFrom', 'dashMemTo',
+        samples, (s) => (s.memoryBytes > 0 ? s.memoryBytes / 1048576 : null), '#35b8c4',
+        (v) => formatBytes(v * 1048576));
+
+    // Когда данных нет — подсказываем почему.
+    const hint = $('dashFpsHint');
+    if (hint && samples.length === 0) {
+        hint.textContent = running
+            ? 'Данные появятся через несколько секунд: панель включает запись метрик при запуске сервера.'
+            : 'Запустите сервер — графики появятся автоматически.';
+    } else if (hint) {
+        hint.textContent = 'Средний FPS сервера из лога движка.';
+    }
+}
+
+/**
+ * Строит линейный график метрики. Значения берутся из истории (см. EngineSample);
+ * null-значения пропускаются. Если данных мало — показываем прочерк.
+ */
+function drawMetricChart(svgId, nowId, fromId, toId, samples, pick, color, format) {
+    const svg = $(svgId);
+    if (!svg) return;
+
+    svg.innerHTML = '';
+
+    const values = samples.map(pick).filter((v) => v !== null && v !== undefined && v > 0);
+
+    if (values.length < 2) {
+        setText(nowId, values.length ? format(values[values.length - 1]) : '—');
+        setText(fromId, '—');
+        setText(toId, '');
         return;
     }
 
-    setText('dashEngineFps', engine.fps > 0 ? `${Math.round(engine.fps)} fps` : '—');
-    setText('dashEngineMem', engine.memoryBytes > 0 ? formatBytes(engine.memoryBytes) : '—');
-    setText('dashEnginePlayers', String(engine.players ?? '—'));
+    setText(nowId, format(values[values.length - 1]));
+    setText(fromId, formatTime(samples[0]?.at));
+    setText(toId, formatTime(samples[samples.length - 1]?.at));
 
-    // Зомби и животные: «живые / всего».
-    const z = engine.infected;
-    setText('dashEngineZombies', z ? `${z.alive} / ${z.total}` : '—');
+    const width = 240;
+    const height = 90;
+    const pad = 4;
 
-    const a = engine.animals;
-    setText('dashEngineAnimals', a ? `${a.alive} / ${a.total}` : '—');
+    const max = Math.max(...values);
+    const min = Math.min(...values);
+    const range = max - min || 1;
+    const step = values.length > 1 ? width / (values.length - 1) : width;
 
-    setText('dashEngineAt', engine.at ? 'обновлено ' + formatTime(engine.at) : '');
+    const points = values
+        .map((v, i) => {
+            const x = i * step;
+            const y = height - pad - ((v - min) / range) * (height - pad * 2);
+            return `${x.toFixed(1)},${y.toFixed(1)}`;
+        })
+        .join(' ');
 
-    const hint = $('dashEngineHint');
-    if (hint) {
-        hint.innerHTML = 'Живые / всего. Те же данные, что выводит команда '
-            + '<span class="mono">#monitor</span>.';
-    }
+    // Заливка под линией — для наглядности.
+    const ns = 'http://www.w3.org/2000/svg';
+    const area = document.createElementNS(ns, 'polygon');
+    area.setAttribute('points', `0,${height} ${points} ${width},${height}`);
+    area.setAttribute('fill', color);
+    area.setAttribute('fill-opacity', '0.12');
+    svg.appendChild(area);
+
+    const line = document.createElementNS(ns, 'polyline');
+    line.setAttribute('points', points);
+    line.setAttribute('fill', 'none');
+    line.setAttribute('stroke', color);
+    line.setAttribute('stroke-width', '2');
+    line.setAttribute('stroke-linejoin', 'round');
+    line.setAttribute('stroke-linecap', 'round');
+    line.setAttribute('vector-effect', 'non-scaling-stroke');
+    svg.appendChild(line);
 }
 
 /** Компактная сводка настроек сервера в карточке дашборда. */
@@ -2615,7 +2659,7 @@ function resetDashboard() {
     setText('dashThreadsVal', '—');
 
     // Метрики движка относятся к конкретному серверу — обнуляем.
-    renderEngineMetrics(null, false);
+    renderEngineMetrics([], false);
 
     drawSpark('dashOnlineSpark', [], '#35b8c4');
     const cpuBar = $('dashCpuBar');

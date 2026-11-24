@@ -12,6 +12,7 @@ const Players = (() => {
     let livePlayers = [];
     let liveVehicles = [];
     let liveObjects = [];
+    let liveAi = { infected: 0, animals: 0 };
     let selectedPlayerId = null;
     let databaseRows = [];
     let databaseFilter = { search: '', watchOnly: false, sort: 'lastSeen' };
@@ -195,9 +196,11 @@ const Players = (() => {
                 if (requestedServer !== App.currentServerId) return;
                 liveVehicles = map.vehicles ?? [];
                 liveObjects = map.worldObjects ?? [];
+                liveAi = map.ai ?? { infected: 0, animals: 0 };
             } catch {
                 liveVehicles = [];
                 liveObjects = [];
+                liveAi = { infected: 0, animals: 0 };
             }
 
             // «Онлайн» — все подключённые игроки, включая тех, кто ждёт респавн:
@@ -2241,7 +2244,9 @@ const Players = (() => {
                 `живых ${aliveOnMap}`,
                 deadOnMap ? `мёртвых ${deadOnMap}` : '',
                 `транспорта ${vehiclesOnMap}`,
-                `объектов ${objectsOnMap}`
+                `объектов ${objectsOnMap}`,
+                liveAi.infected > 0 ? `заражённых ${liveAi.infected}` : '',
+                liveAi.animals > 0 ? `животных ${liveAi.animals}` : ''
             ].filter(Boolean);
             if (playerTrack && playerTrack.visible) {
                 parts.push(`трек: ${playerTrack.name || playerTrack.id} (${playerTrack.points.length} точек)`);

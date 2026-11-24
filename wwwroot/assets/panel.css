@@ -505,8 +505,15 @@ body.app{display:flex;overflow:hidden;height:100vh}
   display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-bottom:16px;
 }
 .dash-mid{
-  display:grid;grid-template-columns:1.6fr 1fr 1.1fr;gap:16px;margin-bottom:16px;
+  display:grid;grid-template-columns:1.6fr 1fr;gap:16px;margin-bottom:16px;
 }
+/* Ряд графиков метрик движка (FPS и память). */
+.dash-charts{
+  display:grid;grid-template-columns:repeat(2,1fr);gap:16px;margin-bottom:16px;
+}
+.chart-card .qc-head{margin-bottom:8px}
+.chart-card .chart-svg{height:90px}
+.chart-now{font-size:15px;font-weight:800;color:var(--txt);white-space:nowrap}
 .dash-bottom{
   display:grid;grid-template-columns:1.2fr .9fr 1fr;gap:16px;
 }
@@ -546,7 +553,7 @@ body.app{display:flex;overflow:hidden;height:100vh}
 
 @media(max-width:1100px){
   .dash-stats{grid-template-columns:repeat(2,1fr)}
-  .dash-mid,.dash-bottom{grid-template-columns:1fr}
+  .dash-mid,.dash-bottom,.dash-charts{grid-template-columns:1fr}
   /* Специфичность #view-service выше — перекрываем и на узком экране. */
   #view-service .dash-mid{grid-template-columns:1fr}
 }

@@ -931,21 +931,43 @@ public static class TrackerEndpoints
                     at = engine.At
                 },
 
+                // История метрик для графиков (FPS, память, игроки, зомби, животные).
+                engineHistory = engineMetrics.History(runtime.Id)
+                    .Select(s => new
+                    {
+                        at = s.At,
+                        fps = s.Fps,
+                        memoryBytes = s.MemoryBytes,
+                        players = s.Players,
+                        infected = s.Infected,
+                        animals = s.Animals
+                    }),
+
                 online24h = runtime.Tracker.OnlineHistory()
                     .Select(p => new { at = p.At, players = p.Players, alive = p.Alive })
             });
         });
 
-        api.MapGet("/servers/{serverId}/tracker/map", (string serverId, ServerRegistry registry) =>
+        api.MapGet("/servers/{serverId}/tracker/map", (string serverId, ServerRegistry registry,
+            EngineMetricsService engineMetrics) =>
         {
             var runtime = Require(registry, serverId);
             var state = runtime.Tracker.ServerState();
+            var engine = engineMetrics.Latest(runtime.Id);
+
             return Results.Ok(new
             {
                 connected = runtime.Tracker.IsConnected(runtime.Profile.Tracker.StaleSeconds),
                 server = state,
                 vehicles = state?.VehicleList ?? [],
-                worldObjects = state?.WorldObjectList ?? []
+                worldObjects = state?.WorldObjectList ?? [],
+                // Счётчики AI для карты: заражённые из данных мода, животные —
+                // из метрик движка (мод их не присылает).
+                ai = new
+                {
+                    infected = state?.Infected ?? 0,
+                    animals = engine?.AnimalsTotal ?? 0
+                }
             });
         });
 
