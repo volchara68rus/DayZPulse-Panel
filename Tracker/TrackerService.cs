@@ -324,6 +324,16 @@ public sealed class TrackerService : BackgroundService
 
             var connected = runtime.Tracker.IsConnected(options.StaleSeconds);
 
+            // Метки входа через лаунчер: подчищаем старые и переписываем файл,
+            // который читает мод (иначе в нём оставались бы истёкшие записи).
+            var launcher = runtime.Profile.Launcher;
+            if (launcher?.RequireLauncher == true)
+            {
+                runtime.LauncherTickets.Prune(DateTimeOffset.Now, launcher.LauncherTicketSeconds);
+                LauncherService.WriteTickets(runtime.Profile,
+                    runtime.LauncherTickets.Active(DateTimeOffset.Now, launcher.LauncherTicketSeconds));
+            }
+
             bool wasConnected;
             lock (_stateGate)
             {

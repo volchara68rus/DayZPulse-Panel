@@ -178,7 +178,11 @@ public static class ModConfigWriter
                 ["WORLD_OBJECT_MAX"] = 3000,
                 ["SPAWN_FOOD"] = -1,
                 ["SPAWN_WARMTH"] = -1,
-                ["SPAWN_WATER"] = -1
+                ["SPAWN_WATER"] = -1,
+
+                // Только через лаунчер: мод проверяет метку входа при подключении.
+                ["REQUIRE_LAUNCHER"] = profile.Launcher?.RequireLauncher ?? false,
+                ["LAUNCHER_URL"] = profile.Launcher?.WebsiteUrl ?? ""
             };
 
             if (File.Exists(path))

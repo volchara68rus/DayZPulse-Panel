@@ -88,5 +88,13 @@ public static class LauncherTelemetry
         }
 
         runtime.LauncherTickets.Set(key, now, row.Name);
+
+        // Обновляем файл меток, который читает мод при входе игрока.
+        var launcher = runtime.Profile.Launcher;
+        if (launcher?.RequireLauncher == true)
+        {
+            LauncherService.WriteTickets(runtime.Profile,
+                runtime.LauncherTickets.Active(now, launcher.LauncherTicketSeconds));
+        }
     }
 }

@@ -88,6 +88,19 @@ public sealed class LauncherTickets
         }
     }
 
+    /// <summary>Активные ключи (для записи файла, который читает мод).</summary>
+    public IReadOnlyList<(string Key, string Name)> Active(DateTimeOffset now, int windowSeconds)
+    {
+        lock (_gate)
+        {
+            var window = TimeSpan.FromSeconds(Math.Max(10, windowSeconds));
+            return _tickets
+                .Where(kv => now - kv.Value.At <= window)
+                .Select(kv => (kv.Key, kv.Value.Name))
+                .ToArray();
+        }
+    }
+
     /// <summary>Сколько активных меток (для диагностики).</summary>
     public int Count
     {

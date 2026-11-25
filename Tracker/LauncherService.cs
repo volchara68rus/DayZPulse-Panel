@@ -90,9 +90,38 @@ public static class LauncherService
         };
     }
 
-    /// <summary>Сводка для интерфейса: состояние и предупреждения конфигурации.</summary>
-    public static object Describe(ServerProfile profile)
+    /// <summary>
+    /// Пишет файл активных «меток» входа, который читает серверный мод:
+    /// <c>profiles/DayZPulseCore/launcher_tickets.json</c>. Формат — массив
+    /// объектов <c>{ "key": "...", "name": "..." }</c>. Атомарная запись.
+    /// </summary>
+    public static void WriteTickets(ServerProfile profile, IReadOnlyList<(string Key, string Name)> tickets)
     {
+        try
+        {
+            var path = Path.Combine(ModConfigWriter.ProfilesRoot(profile),
+                @"DayZPulseCore\launcher_tickets.json");
+
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+
+            var payload = new
+            {
+                updated = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                tickets = tickets.Select(t => new { key = t.Key, name = t.Name }).ToArray()
+            };
+
+            var temp = path + ".tmp";
+            File.WriteAllText(temp, Infrastructure.Json.Serialize(payload));
+            File.Move(temp, path, overwrite: true);
+        }
+        catch
+        {
+            // Метки не критичны: мод просто не пустит игрока.
+        }
+    }
+
+    /// <summary>Сводка для интерфейса: состояние и предупреждения конфигурации.</summary>
+    public static object Describe(ServerProfile profile)    {
         var launcher = profile.Launcher ?? new LauncherSettings();
         var warnings = new List<string>();
 
@@ -112,6 +141,11 @@ public static class LauncherService
             if (launcher.CheckEnabled && !launcher.CheckRequired)
             {
                 warnings.Add("Проверки включены, но не обязательны: нарушения отправляются, игрока не блокируют.");
+            }
+
+            if (launcher.RequireLauncher && string.IsNullOrWhiteSpace(launcher.WebsiteUrl))
+            {
+                warnings.Add("Включён вход «только через лаунчер», но не указан сайт — игроки без лаунчера не узнают, где его взять.");
             }
 
             if (launcher.TelemetryEnabled && string.IsNullOrEmpty(profile.Tracker.ApiToken))

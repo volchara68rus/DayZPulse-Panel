@@ -726,9 +726,13 @@ public static class TrackerEndpoints
         });
 
         api.MapPut("/servers/{serverId}/launcher", (LauncherSettings settings, string serverId,
-            SettingsStore store, ServerRegistry registry, AuditLog audit, HttpContext ctx) =>
+            SettingsStore store, ServerRegistry registry, TrackerService tracker, AuditLog audit, HttpContext ctx) =>
         {
             store.UpdateServer(serverId, profile => profile.Launcher = settings);
+            registry.Sync();
+
+            // Пересобираем config.json мода: там REQUIRE_LAUNCHER и ссылка на лаунчер.
+            tracker.WriteModConfig(Require(registry, serverId));
             audit.Write(Actor(ctx), "launcher.save", serverId, null);
 
             var runtime = Require(registry, serverId);
