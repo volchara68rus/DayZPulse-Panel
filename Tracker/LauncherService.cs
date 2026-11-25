@@ -78,11 +78,14 @@ public static class LauncherService
             },
 
             // Телеметрия: куда лаунчер шлёт данные игрока и каким токеном.
+            // Адрес — внешний (лаунчер работает у игрока, не на localhost).
             telemetry = new
             {
                 enabled = launcher.TelemetryEnabled,
-                url = $"{baseUrl}/launcher/ingest",
-                token = profile.Tracker.ApiToken,
+                url = string.IsNullOrWhiteSpace(launcher.TelemetryBaseUrl)
+                    ? $"{baseUrl}/launcher/ingest"
+                    : $"{launcher.TelemetryBaseUrl.TrimEnd('/')}/launcher/ingest",
+                token = profile.Tracker.LauncherToken,
                 serverId = string.IsNullOrWhiteSpace(profile.Tracker.ServerId) ? profile.Id : profile.Tracker.ServerId,
                 sendMods = launcher.SendModList,
                 sendSystemInfo = launcher.SendSystemInfo
@@ -148,9 +151,14 @@ public static class LauncherService
                 warnings.Add("Включён вход «только через лаунчер», но не указан сайт — игроки без лаунчера не узнают, где его взять.");
             }
 
-            if (launcher.TelemetryEnabled && string.IsNullOrEmpty(profile.Tracker.ApiToken))
+            if (launcher.TelemetryEnabled && string.IsNullOrWhiteSpace(launcher.TelemetryBaseUrl))
             {
-                warnings.Add("Нет токена связи — телеметрия не сможет авторизоваться в панели.");
+                warnings.Add("Телеметрия включена, но не указан публичный адрес панели — у игроков данные не дойдут (localhost на их ПК не работает).");
+            }
+
+            if (launcher.TelemetryEnabled && string.IsNullOrEmpty(profile.Tracker.LauncherToken))
+            {
+                warnings.Add("Нет токена лаунчера — телеметрия не сможет авторизоваться в панели.");
             }
         }
 

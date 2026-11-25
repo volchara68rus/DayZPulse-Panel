@@ -82,6 +82,27 @@ public sealed class ServerRegistry : BackgroundService
     /// <summary>Сервер, чей токен совпадает, либо единственный сервер (когда токен ещё не задан).</summary>
     public ServerRuntime? ResolveForToken(string token) => ByToken(token);
 
+    /// <summary>Сервер по отдельному токену лаунчера (для приёма телеметрии).</summary>
+    public ServerRuntime? ByLauncherToken(string token)
+    {
+        if (string.IsNullOrEmpty(token))
+        {
+            return null;
+        }
+
+        _lock.EnterReadLock();
+        try
+        {
+            return _runtimes.Values.FirstOrDefault(rt =>
+                !string.IsNullOrEmpty(rt.Profile.Tracker.LauncherToken) &&
+                string.Equals(rt.Profile.Tracker.LauncherToken, token, StringComparison.Ordinal));
+        }
+        finally
+        {
+            _lock.ExitReadLock();
+        }
+    }
+
     /// <summary>Сервер по идентификатору или идентификатору трекера (SERVER_ID из мода).</summary>
     public ServerRuntime? ResolveByTrackerId(string? trackerId)
     {

@@ -282,6 +282,14 @@ public sealed class LauncherSettings
     /// <summary>Собирать и отправлять данные игрока в панель.</summary>
     public bool TelemetryEnabled { get; set; } = true;
 
+    /// <summary>
+    /// Публичный адрес панели для телеметрии (например, <c>https://panel.example.com</c>
+    /// или <c>http://1.2.3.4:8730</c>). Лаунчер работает у игрока на другом
+    /// компьютере, поэтому 127.0.0.1 ему не подходит — укажите внешний адрес.
+    /// Пусто — в launcher.json попадёт localhost (годится только для тестов).
+    /// </summary>
+    public string TelemetryBaseUrl { get; set; } = "";
+
     /// <summary>Отправлять в панель список модов клиента (для сверки с сервером).</summary>
     public bool SendModList { get; set; } = true;
 
@@ -309,6 +317,14 @@ public sealed class TrackerSettings
 
     /// <summary>Токен, который мод передаёт в заголовке X-Api-Token. У каждого сервера свой.</summary>
     public string ApiToken { get; set; } = "";
+
+    /// <summary>
+    /// Отдельный токен для лаунчера: он попадает в launcher.json, который
+    /// скачивают игроки, поэтому не должен совпадать с ApiToken (тот даёт
+    /// доступ к командам сервера). По этому токену принимается только
+    /// телеметрия лаунчера.
+    /// </summary>
+    public string LauncherToken { get; set; } = "";
 
     /// <summary>Идентификатор сервера в моде (SERVER_ID в config.json).</summary>
     public string ServerId { get; set; } = "";

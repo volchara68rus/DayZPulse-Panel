@@ -1263,6 +1263,11 @@
           <div class="help" style="margin:6px 0 10px">
             Кто и когда зашёл, какие моды, проверки. Приходят в панель на этот сервер.
           </div>
+          <label class="field" style="max-width:520px;margin-bottom:14px"><span>Публичный адрес панели для телеметрии</span>
+            <input type="text" id="lcTelemetryBaseUrl" spellcheck="false" placeholder="https://panel.example.com">
+            <span class="help">Лаунчер работает у игрока на другом компьютере, поэтому 127.0.0.1 не подойдёт.
+              Укажите адрес, по которому панель доступна извне. Пусто — localhost (только для тестов).</span>
+          </label>
           <div style="display:flex;flex-direction:column;gap:10px">
             <label class="check"><input type="checkbox" id="lcSendModList"> Отправлять список модов клиента</label>
             <label class="check"><input type="checkbox" id="lcSendSystemInfo"> Отправлять сведения о системе</label>

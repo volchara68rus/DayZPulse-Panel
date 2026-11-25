@@ -4357,6 +4357,7 @@ async function loadLauncher() {
         set('lcTicketSeconds', s.launcherTicketSeconds || 180);
 
         check('lcTelemetryEnabled', s.telemetryEnabled !== false);
+        set('lcTelemetryBaseUrl', s.telemetryBaseUrl);
         check('lcSendModList', s.sendModList !== false);
         check('lcSendSystemInfo', s.sendSystemInfo !== false);
 
@@ -4430,6 +4431,7 @@ async function saveLauncher() {
         requireLauncher: $('lcRequireLauncher').checked,
         launcherTicketSeconds: Number($('lcTicketSeconds').value) || 180,
         telemetryEnabled: $('lcTelemetryEnabled').checked,
+        telemetryBaseUrl: $('lcTelemetryBaseUrl').value.trim(),
         sendModList: $('lcSendModList').checked,
         sendSystemInfo: $('lcSendSystemInfo').checked,
         // Ручной список модов не редактируется в панели — сохраняем как есть.

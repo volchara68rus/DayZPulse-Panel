@@ -130,7 +130,7 @@ public static class TrackerEndpoints
         // нарушениях клиентских проверок.
         app.MapPost("/launcher/ingest", async (TrackerService tracker, HttpContext context) =>
         {
-            var runtime = tracker.Authorize(context);
+            var runtime = tracker.AuthorizeLauncher(context);
             if (runtime is null)
             {
                 return Results.Unauthorized();

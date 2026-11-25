@@ -103,6 +103,26 @@ public sealed class TrackerService : BackgroundService
         return _registry.ByToken(token);
     }
 
+    /// <summary>
+    /// Авторизация лаунчера по отдельному токену: он уходит в launcher.json
+    /// игрокам и не должен давать доступ к командам сервера (как ApiToken).
+    /// </summary>
+    public ServerRuntime? AuthorizeLauncher(HttpContext context)
+    {
+        var token = context.Request.Headers["X-Api-Token"].ToString();
+        if (string.IsNullOrEmpty(token))
+        {
+            token = context.Request.Query["token"].ToString();
+        }
+
+        if (string.IsNullOrEmpty(token))
+        {
+            return null;
+        }
+
+        return _registry.ByLauncherToken(token);
+    }
+
     /// <summary>Читает тело запроса как JSON.</summary>
     public async Task<System.Text.Json.JsonElement?> ReadBodyAsync(HttpContext context, CancellationToken cancellationToken)
     {
@@ -500,7 +520,13 @@ public sealed class TrackerService : BackgroundService
             .Select(rt => rt.Id)
             .ToArray();
 
-        if (missing.Length == 0)
+        // Отдельный токен лаунчера: он уходит в launcher.json игрокам.
+        var missingLauncher = _registry.All
+            .Where(rt => rt.Profile.Tracker.Enabled && string.IsNullOrEmpty(rt.Profile.Tracker.LauncherToken))
+            .Select(rt => rt.Id)
+            .ToArray();
+
+        if (missing.Length == 0 && missingLauncher.Length == 0)
         {
             return;
         }
@@ -513,6 +539,15 @@ public sealed class TrackerService : BackgroundService
                 if (profile is not null)
                 {
                     profile.Tracker.ApiToken = NewToken();
+                }
+            }
+
+            foreach (var id in missingLauncher)
+            {
+                var profile = settings.Servers.FirstOrDefault(p => p.Id == id);
+                if (profile is not null)
+                {
+                    profile.Tracker.LauncherToken = NewToken();
                 }
             }
         }, notify: false);
