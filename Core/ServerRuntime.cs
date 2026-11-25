@@ -55,6 +55,15 @@ public sealed class ServerRuntime
 
     public string Name => string.IsNullOrWhiteSpace(Profile.Name) ? Profile.Id : Profile.Name;
 
+    /// <summary>
+    /// База данных трекера для отчётов лаунчера. Заполняется тем же
+    /// TrackerDatabase, что и остальные данные сервера (проставляется извне).
+    /// </summary>
+    public Tracker.TrackerDatabase? LauncherDatabase { get; set; }
+
+    /// <summary>Свежие «метки» входа через лаунчер (фильтр «только через лаунчер»).</summary>
+    public Tracker.LauncherTickets LauncherTickets { get; } = new();
+
     public ConsoleBuffer Console { get; }
     public CommandQueue Commands { get; }
     public TrackerStore Tracker { get; }

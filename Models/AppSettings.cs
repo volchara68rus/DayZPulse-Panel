@@ -73,6 +73,9 @@ public sealed class ServerProfile
     /// <summary>Пресеты для выдачи игрокам на время.</summary>
     public List<GrantPreset> GrantPresets { get; set; } = [];
 
+    /// <summary>Настройки клиентского лаунчера, который раздаёт админ.</summary>
+    public LauncherSettings Launcher { get; set; } = new();
+
     public static List<ConfigFileEntry> CreateDefaultConfigFiles() =>
     [
         new ConfigFileEntry { Name = "Конфигурация сервера", Path = "serverDZ.cfg", Description = "Основной файл настроек DayZ" },
@@ -167,6 +170,137 @@ public sealed class ModSettings
     /// <summary>Удалять временные файлы Steam после загрузки.</summary>
     public bool CleanupAfterDownload { get; set; } = true;
 }
+
+/// <summary>
+/// Настройки клиентского лаунчера, который раздаёт админ. Панель — редактор
+/// этого конфига: раздел «Лаунчер» + экспорт <c>launcher.json</c>, который
+/// кладётся на сайт админа рядом с самим лаунчером.
+/// </summary>
+public sealed class LauncherSettings
+{
+    /// <summary>Готовить и показывать раздел лаунчера (иначе он скрыт).</summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>Заголовок в лаунчере (по умолчанию — имя сервера).</summary>
+    public string Title { get; set; } = "";
+
+    /// <summary>Описание/подзаголовок под названием.</summary>
+    public string Description { get; set; } = "";
+
+    /// <summary>Новости в формате Markdown — показываются на главной лаунчера.</summary>
+    public string News { get; set; } = "";
+
+    // ------------------------------------------------------------ подключение
+
+    /// <summary>
+    /// Адрес сервера для -connect. Пусто — берём внешний адрес, указанный админом,
+    /// или (если его нет) подставляем localhost как заглушку.
+    /// </summary>
+    public string ConnectHost { get; set; } = "";
+
+    /// <summary>Порт подключения (обычно игровой порт сервера).</summary>
+    public int ConnectPort { get; set; }
+
+    /// <summary>Пароль сервера (если задан в конфиге сервера).</summary>
+    public string Password { get; set; } = "";
+
+    /// <summary>Предлагать игроку собственный ник (его можно менять в лаунчере).</summary>
+    public string DefaultName { get; set; } = "";
+
+    /// <summary>Дополнительные аргументы запуска DayZ (пробелом).</summary>
+    public string ExtraArguments { get; set; } = "";
+
+    // ------------------------------------------------------------------ ссылки
+
+    /// <summary>Сайт сервера (ссылка в лаунчере).</summary>
+    public string WebsiteUrl { get; set; } = "";
+
+    /// <summary>Discord/форум.</summary>
+    public string CommunityUrl { get; set; } = "";
+
+    /// <summary>URL логотипа для шапки лаунчера.</summary>
+    public string LogoUrl { get; set; } = "";
+
+    /// <summary>URL фоновой картинки.</summary>
+    public string BackgroundUrl { get; set; } = "";
+
+    /// <summary>Акцентный цвет интерфейса лаунчера (HEX).</summary>
+    public string AccentColor { get; set; } = "#3fb950";
+
+    // ------------------------------------------------------------- моды и запуск
+
+    /// <summary>
+    /// Клиентские моды для лаунчера: id (Workshop) и имя. Формируется из
+    /// списка модов сервера, но можно переопределить (например, убрать служебные).
+    /// </summary>
+    public List<LauncherMod> Mods { get; set; } = [];
+
+    /// <summary>Автоматически подставлять клиентские моды из списка модов сервера.</summary>
+    public bool ModsFromServer { get; set; } = true;
+
+    /// <summary>Разрешить вход без мода/с урезанным набором (предупреждение, но пустить).</summary>
+    public bool AllowWithoutMods { get; set; } = true;
+
+    /// <summary>
+    /// Пускать на сервер только игроков, запустивших игру через лаунчер.
+    /// Мод при входе сверяет свежую «метку» лаунчера для этого игрока и кикает
+    /// остальных. Это фильтр, а не запрет на уровне протокола DayZ.
+    /// </summary>
+    public bool RequireLauncher { get; set; }
+
+    /// <summary>Сколько секунд действует метка входа через лаунчер.</summary>
+    public int LauncherTicketSeconds { get; set; } = 180;
+
+    // ---------------------------------------------------------------- античит
+
+    /// <summary>Включить клиентские проверки в лаунчере (целостность, процессы).</summary>
+    public bool CheckEnabled { get; set; }
+
+    /// <summary>
+    /// Обязательные проверки: игрок не сможет зайти без согласия и успешных
+    /// проверок. Иначе нарушения только отправляются в панель.
+    /// </summary>
+    public bool CheckRequired { get; set; }
+
+    /// <summary>Сверять хеши файлов игры (обнаружение правленых данных).</summary>
+    public bool CheckGameFiles { get; set; } = true;
+
+    /// <summary>Искать известные читы/инжекторы среди процессов.</summary>
+    public bool CheckProcesses { get; set; } = true;
+
+    /// <summary>Собирать сведения о системе (для корреляции аккаунтов).</summary>
+    public bool CollectSystemInfo { get; set; } = true;
+
+    /// <summary>
+    /// Список имён процессов-читы/инжекторов (по строке в файле проверок,
+    /// здесь дублируется для правки из панели). Пусто — берётся встроенный список.
+    /// </summary>
+    public List<string> BlockedProcesses { get; set; } = [];
+
+    // -------------------------------------------------------------- телеметрия
+
+    /// <summary>Собирать и отправлять данные игрока в панель.</summary>
+    public bool TelemetryEnabled { get; set; } = true;
+
+    /// <summary>Отправлять в панель список модов клиента (для сверки с сервером).</summary>
+    public bool SendModList { get; set; } = true;
+
+    /// <summary>Отправлять сведения о системе (HWID, железо).</summary>
+    public bool SendSystemInfo { get; set; } = true;
+}
+
+/// <summary>Мод для лаунчера: id в Workshop и отображаемое имя.</summary>
+public sealed class LauncherMod
+{
+    /// <summary>Workshop ID.</summary>
+    public string Id { get; set; } = "";
+
+    public string Name { get; set; } = "";
+
+    /// <summary>Необязательный мод: можно не ставить (например, клиентские удобства).</summary>
+    public bool Optional { get; set; }
+}
+
 
 public sealed class TrackerSettings
 {

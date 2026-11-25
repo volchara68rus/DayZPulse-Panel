@@ -125,6 +125,27 @@ public static class TrackerEndpoints
             return Results.Ok(new { ok = true });
         });
 
+        // Телеметрия от клиентского лаунчера (по токену сервера). Лаунчер
+        // отправляет сведения об игроке, его модах, системе и найденных
+        // нарушениях клиентских проверок.
+        app.MapPost("/launcher/ingest", async (TrackerService tracker, HttpContext context) =>
+        {
+            var runtime = tracker.Authorize(context);
+            if (runtime is null)
+            {
+                return Results.Unauthorized();
+            }
+
+            var body = await tracker.ReadBodyAsync(context, context.RequestAborted);
+            if (body is null)
+            {
+                return Results.BadRequest(new { error = "Некорректный JSON." });
+            }
+
+            var added = LauncherTelemetry.Accept(runtime, body.Value, DateTimeOffset.Now);
+            return Results.Ok(new { ok = true, stored = added });
+        });
+
         // ================================================= со стороны панели (сессия)
 
         var api = app.MapGroup("/api").RequireRateLimiting("api");
@@ -694,6 +715,57 @@ public static class TrackerEndpoints
                 ok = true,
                 token = rotate ? registry.Get(serverId)?.Profile.Tracker.ApiToken : null
             });
+        });
+
+        // ------------------------------------------------------------ лаунчер
+
+        api.MapGet("/servers/{serverId}/launcher", (string serverId, ServerRegistry registry) =>
+        {
+            var runtime = Require(registry, serverId);
+            return Results.Ok(LauncherService.Describe(runtime.Profile));
+        });
+
+        api.MapPut("/servers/{serverId}/launcher", (LauncherSettings settings, string serverId,
+            SettingsStore store, ServerRegistry registry, AuditLog audit, HttpContext ctx) =>
+        {
+            store.UpdateServer(serverId, profile => profile.Launcher = settings);
+            audit.Write(Actor(ctx), "launcher.save", serverId, null);
+
+            var runtime = Require(registry, serverId);
+            return Results.Ok(LauncherService.Describe(runtime.Profile));
+        });
+
+        // Готовый launcher.json для сайта админа (скачивается файлом).
+        api.MapGet("/servers/{serverId}/launcher/export", (string serverId, ServerRegistry registry,
+            SettingsStore settings) =>
+        {
+            var runtime = Require(registry, serverId);
+            var baseUrl = $"http://127.0.0.1:{settings.EffectiveWeb.Port}";
+            var json = Infrastructure.Json.Serialize(LauncherService.Build(runtime.Profile, baseUrl));
+            return Results.File(System.Text.Encoding.UTF8.GetBytes(json),
+                "application/json", "launcher.json");
+        });
+
+        // Отчёты лаунчера (кто и когда заходил, моды, система, проверки).
+        api.MapGet("/servers/{serverId}/launcher/reports", (string serverId, int? limit,
+            ServerRegistry registry) =>
+        {
+            var runtime = Require(registry, serverId);
+            var reports = runtime.LauncherDatabase?.LoadLauncherReports(limit ?? 100) ?? [];
+
+            return Results.Ok(reports.Select(r => new
+            {
+                at = r.At,
+                id = r.PlayerId,
+                plainId = r.PlainId,
+                name = r.Name,
+                action = r.Action,
+                launcherVersion = r.LauncherVersion,
+                ip = r.Ip,
+                mods = SafeJson(r.Mods),
+                system = SafeJson(r.System),
+                checks = SafeJson(r.Checks)
+            }));
         });
 
         // Сохранение настроек аддона античита (пороги, очки, журнал) в его config.json.
@@ -2129,6 +2201,28 @@ public static class TrackerEndpoints
 
     private static string Actor(HttpContext ctx) =>
         ctx.Items.TryGetValue("actor", out var value) && value is string actor ? actor : "неизвестно";
+
+    /// <summary>
+    /// Разбирает сохранённую JSON-строку в элемент ответа. Пусто или битый
+    /// JSON — вернём null, чтобы ответ не падал.
+    /// </summary>
+    private static JsonElement? SafeJson(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            return doc.RootElement.Clone();
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>Читаемый текст события игрока для интерфейса.</summary>
     private static string DescribeEvent(PlayerEventRow e) => e.Type switch

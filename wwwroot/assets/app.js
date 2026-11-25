@@ -9,7 +9,7 @@
 const CSRF_COOKIE = 'dayzpulse_csrf';
 const CSRF_HEADER = 'X-CSRF-Token';
 const VIEWS = ['servers', 'dashboard', 'console', 'configs', 'mods', 'logs', 'players', 'livemap', 'chat', 'anticheat',
-    'backups', 'schedule', 'service', 'settings', 'security'];
+    'backups', 'schedule', 'launcher', 'service', 'settings', 'security'];
 
 const TITLES = {
     servers: ['Все серверы', 'список серверов DayZ'],
@@ -24,6 +24,7 @@ const TITLES = {
     anticheat: ['Античит', 'нарушения и килфид'],
     backups: ['Резервные копии', 'создание и восстановление'],
     schedule: ['Расписание', 'автоматические задачи'],
+    launcher: ['Лаунчер', 'конфиг клиентского лаунчера'],
     service: ['Служба', 'Windows-служба и приложение'],
     settings: ['Настройки', 'параметры панели и сервера'],
     security: ['Безопасность', 'владелец, защита и аудит']
@@ -31,7 +32,7 @@ const TITLES = {
 
 /** Разделы, которые требуют выбранного сервера. */
 const SERVER_VIEWS = ['dashboard', 'console', 'configs', 'mods', 'logs', 'players', 'livemap', 'chat', 'anticheat',
-    'backups', 'schedule', 'settings'];
+    'backups', 'schedule', 'launcher', 'settings'];
 
 const $ = (id) => document.getElementById(id);
 
@@ -775,6 +776,7 @@ function refreshCurrentView() {
             }
             break;
         case 'schedule': loadSchedule(); break;
+        case 'launcher': loadLauncher(); break;
         case 'settings': loadSettings(); break;
         case 'players': if (typeof Players !== 'undefined') { Players.loadConfig(); Players.loadLive(); Players.loadDatabase(); } break;
         case 'livemap': if (typeof Players !== 'undefined') { Players.reset(); Players.start(); } break;
@@ -1187,6 +1189,7 @@ function loadCurrentView() {
         }
     }
     if (name === 'schedule') loadSchedule();
+    if (name === 'launcher') loadLauncher();
     if (name === 'service') { loadService(); loadPanelUpdate(); }
     if (name === 'settings') loadSettings();
     if (name === 'security') { loadSecurity(); loadAudit(); }
@@ -4309,6 +4312,181 @@ $('btnReloadBackupSettings')?.addEventListener('click', loadBackupSettings);
 
 const JOB_TYPES = { start: 'Запуск', stop: 'Остановка', restart: 'Перезапуск', backup: 'Резервная копия', command: 'Команда' };
 
+/* ============================================================ лаунчер */
+
+// Текущее состояние раздела «Лаунчер» (для сравнения при сохранении).
+let launcherState = null;
+
+/** Загружает настройки лаунчера, список модов сервера и отчёты. */
+async function loadLauncher() {
+    try {
+        const data = await api(sp('/launcher'));
+        launcherState = data;
+        const s = data.settings ?? {};
+
+        const set = (id, value) => { const el = $(id); if (el) el.value = value ?? ''; };
+        const check = (id, value) => { const el = $(id); if (el) el.checked = !!value; };
+
+        check('lcEnabled', s.enabled);
+        $('launcherBody')?.classList.toggle('hidden', !s.enabled);
+
+        set('lcTitle', s.title);
+        set('lcDescription', s.description);
+        set('lcLogoUrl', s.logoUrl);
+        set('lcBackgroundUrl', s.backgroundUrl);
+        set('lcAccent', s.accentColor || '#3fb950');
+        set('lcDefaultName', s.defaultName);
+        set('lcNews', s.news);
+        set('lcConnectHost', s.connectHost);
+        set('lcConnectPort', s.connectPort || '');
+        set('lcPassword', s.password);
+        set('lcWebsiteUrl', s.websiteUrl);
+        set('lcCommunityUrl', s.communityUrl);
+        set('lcExtraArguments', s.extraArguments);
+
+        check('lcModsFromServer', s.modsFromServer !== false);
+        check('lcAllowWithoutMods', s.allowWithoutMods !== false);
+
+        check('lcCheckEnabled', s.checkEnabled);
+        check('lcCheckRequired', s.checkRequired);
+        check('lcCheckGameFiles', s.checkGameFiles !== false);
+        check('lcCheckProcesses', s.checkProcesses !== false);
+        check('lcCollectSystemInfo', s.collectSystemInfo !== false);
+
+        check('lcRequireLauncher', s.requireLauncher);
+        set('lcTicketSeconds', s.launcherTicketSeconds || 180);
+
+        check('lcTelemetryEnabled', s.telemetryEnabled !== false);
+        check('lcSendModList', s.sendModList !== false);
+        check('lcSendSystemInfo', s.sendSystemInfo !== false);
+
+        // Клиентские моды сервера (показываем, что уйдёт игрокам).
+        const mods = $('lcServerMods');
+        if (mods) {
+            clearChildren(mods);
+            const list = data.serverMods ?? [];
+            if (list.length === 0) {
+                const hint = document.createElement('div');
+                hint.className = 'help';
+                hint.textContent = 'У сервера нет клиентских модов — игроки зайдут на ванильную сборку.';
+                mods.appendChild(hint);
+            } else {
+                for (const m of list) {
+                    mods.appendChild(factTile(m.name || m.id, m.id, false));
+                }
+            }
+        }
+
+        renderLauncherWarnings(data.warnings ?? []);
+        loadLauncherReports();
+    } catch (error) {
+        toast('Настройки лаунчера недоступны', error.message, 'error');
+    }
+}
+
+/** Предупреждения конфигурации лаунчера. */
+function renderLauncherWarnings(warnings) {
+    const box = $('launcherWarnings');
+    if (!box) return;
+
+    clearChildren(box);
+    if (!warnings.length) return;
+
+    for (const text of warnings) {
+        const row = document.createElement('div');
+        row.className = 'srv-update';
+        const span = document.createElement('span');
+        span.className = 'srv-update-text';
+        span.textContent = '⚠ ' + text;
+        row.appendChild(span);
+        box.appendChild(row);
+    }
+}
+
+/** Собирает настройки лаунчера из формы и сохраняет. */
+async function saveLauncher() {
+    const body = {
+        enabled: $('lcEnabled').checked,
+        title: $('lcTitle').value.trim(),
+        description: $('lcDescription').value.trim(),
+        logoUrl: $('lcLogoUrl').value.trim(),
+        backgroundUrl: $('lcBackgroundUrl').value.trim(),
+        accentColor: $('lcAccent').value.trim() || '#3fb950',
+        defaultName: $('lcDefaultName').value.trim(),
+        news: $('lcNews').value,
+        connectHost: $('lcConnectHost').value.trim(),
+        connectPort: Number($('lcConnectPort').value) || 0,
+        password: $('lcPassword').value,
+        websiteUrl: $('lcWebsiteUrl').value.trim(),
+        communityUrl: $('lcCommunityUrl').value.trim(),
+        extraArguments: $('lcExtraArguments').value.trim(),
+        modsFromServer: $('lcModsFromServer').checked,
+        allowWithoutMods: $('lcAllowWithoutMods').checked,
+        checkEnabled: $('lcCheckEnabled').checked,
+        checkRequired: $('lcCheckRequired').checked,
+        checkGameFiles: $('lcCheckGameFiles').checked,
+        checkProcesses: $('lcCheckProcesses').checked,
+        collectSystemInfo: $('lcCollectSystemInfo').checked,
+        requireLauncher: $('lcRequireLauncher').checked,
+        launcherTicketSeconds: Number($('lcTicketSeconds').value) || 180,
+        telemetryEnabled: $('lcTelemetryEnabled').checked,
+        sendModList: $('lcSendModList').checked,
+        sendSystemInfo: $('lcSendSystemInfo').checked,
+        // Ручной список модов не редактируется в панели — сохраняем как есть.
+        mods: launcherState?.settings?.mods ?? []
+    };
+
+    try {
+        const data = await api(sp('/launcher'), { method: 'PUT', body });
+        launcherState = data;
+        renderLauncherWarnings(data.warnings ?? []);
+        toast('Сохранено', 'Настройки лаунчера обновлены.', 'info');
+    } catch (error) {
+        toast('Не удалось сохранить', error.message, 'error');
+    }
+}
+
+/** Отчёты лаунчера: кто заходил, с какой версией. */
+async function loadLauncherReports() {
+    const tbody = $('launcherReportRows');
+    if (!tbody) return;
+
+    try {
+        const rows = await api(sp('/launcher/reports?limit=100'));
+        clearChildren(tbody);
+
+        const empty = $('launcherReportsEmpty');
+        if (!rows.length) {
+            if (empty) empty.style.display = 'block';
+            return;
+        }
+
+        if (empty) empty.style.display = 'none';
+
+        for (const r of rows) {
+            const tr = document.createElement('tr');
+            tr.appendChild(cell(formatTime(r.at), 'mono'));
+            tr.appendChild(cell(r.name || r.plainId || r.id || '—'));
+            tr.appendChild(cell(LAUNCHER_ACTIONS[r.action] ?? r.action ?? '—'));
+            tr.appendChild(cell(r.launcherVersion || '—', 'mono'));
+            tr.appendChild(cell(r.ip || '—', 'mono'));
+            tbody.appendChild(tr);
+        }
+    } catch {
+        // Отчёты — не критично.
+    }
+}
+
+/** Действия лаунчера понятными словами. */
+const LAUNCHER_ACTIONS = {
+    launch: 'запуск игры',
+    connect: 'подключение',
+    disconnect: 'выход',
+    check: 'проверка',
+    mods: 'список модов',
+    system: 'сведения о системе'
+};
+
 async function loadSchedule() {
     try {
         const data = await api(sp('/schedule'));
@@ -4430,6 +4608,18 @@ function openJobModal(job) {
 $('btnNewJob').addEventListener('click', () => openJobModal(null));
 $('jobCancel').addEventListener('click', () => $('jobModal').classList.remove('open'));
 $('jobCancelX').addEventListener('click', () => $('jobModal').classList.remove('open'));
+
+/* ------------------------------------------------------------ лаунчер */
+
+$('launcherSave')?.addEventListener('click', saveLauncher);
+$('launcherExport')?.addEventListener('click', () => {
+    // Файл отдаёт панель; скачиваем как launcher.json для сайта админа.
+    window.location.href = '/api' + sp('/launcher/export');
+});
+$('launcherReportsReload')?.addEventListener('click', loadLauncherReports);
+$('lcEnabled')?.addEventListener('change', () => {
+    $('launcherBody')?.classList.toggle('hidden', !$('lcEnabled').checked);
+});
 
 $('jobSave').addEventListener('click', async () => {
     const job = {
@@ -5510,6 +5700,7 @@ const App = {
     loadConfigs,
     loadBackups,
     loadSchedule,
+    loadLauncher,
     loadSettings,
     loadService,
     get currentServerId() { return currentServerId; },

@@ -1,0 +1,134 @@
+using DayZPulse.Core;
+using DayZPulse.Models;
+
+namespace DayZPulse.Tracker;
+
+/// <summary>
+/// Готовит <c>launcher.json</c> — конфиг клиентского лаунчера, который админ
+/// кладёт на свой сайт рядом с самим лаунчером. Панель здесь — редактор:
+/// собирает актуальный адрес подключения, клиентские моды и параметры связи.
+/// </summary>
+public static class LauncherService
+{
+    /// <summary>Собирает объект конфига лаунчера для сервера.</summary>
+    public static object Build(ServerProfile profile, string baseUrl)
+    {
+        var launcher = profile.Launcher ?? new LauncherSettings();
+        var server = profile.Server;
+
+        // Моды: либо клиентские из списка модов сервера, либо заданные вручную.
+        var mods = launcher.ModsFromServer
+            ? profile.ModList
+                .Where(m => m.Enabled && !m.ServerOnly)
+                .Select(m => new { id = m.WorkshopId, name = m.Name, optional = false })
+                .Where(m => m.id.Length > 0 || m.name.Length > 0)
+                .ToArray()
+            : launcher.Mods
+                .Where(m => m.Id.Length > 0 || m.Name.Length > 0)
+                .Select(m => new { id = m.Id, name = m.Name, optional = m.Optional })
+                .ToArray();
+
+        var host = !string.IsNullOrWhiteSpace(launcher.ConnectHost)
+            ? launcher.ConnectHost.Trim()
+            : "(укажите адрес сервера)";
+
+        var port = launcher.ConnectPort > 0 ? launcher.ConnectPort : server.Port;
+
+        return new
+        {
+            version = 1,
+            title = string.IsNullOrWhiteSpace(launcher.Title) ? profile.Name : launcher.Title,
+            description = launcher.Description,
+            news = launcher.News,
+
+            server = new
+            {
+                connect = host,
+                port,
+                password = launcher.Password,
+                defaultName = launcher.DefaultName,
+                extraArguments = launcher.ExtraArguments
+            },
+
+            mods,
+            modsRequired = !launcher.AllowWithoutMods,
+
+            links = new
+            {
+                website = launcher.WebsiteUrl,
+                community = launcher.CommunityUrl
+            },
+
+            ui = new
+            {
+                logo = launcher.LogoUrl,
+                background = launcher.BackgroundUrl,
+                accent = string.IsNullOrWhiteSpace(launcher.AccentColor) ? "#3fb950" : launcher.AccentColor
+            },
+
+            // Проверки в лаунчере (целостность файлов, процессы).
+            check = new
+            {
+                enabled = launcher.CheckEnabled,
+                required = launcher.CheckRequired,
+                gameFiles = launcher.CheckGameFiles,
+                processes = launcher.CheckProcesses,
+                systemInfo = launcher.CollectSystemInfo,
+                blockedProcesses = launcher.BlockedProcesses
+            },
+
+            // Телеметрия: куда лаунчер шлёт данные игрока и каким токеном.
+            telemetry = new
+            {
+                enabled = launcher.TelemetryEnabled,
+                url = $"{baseUrl}/launcher/ingest",
+                token = profile.Tracker.ApiToken,
+                serverId = string.IsNullOrWhiteSpace(profile.Tracker.ServerId) ? profile.Id : profile.Tracker.ServerId,
+                sendMods = launcher.SendModList,
+                sendSystemInfo = launcher.SendSystemInfo
+            }
+        };
+    }
+
+    /// <summary>Сводка для интерфейса: состояние и предупреждения конфигурации.</summary>
+    public static object Describe(ServerProfile profile)
+    {
+        var launcher = profile.Launcher ?? new LauncherSettings();
+        var warnings = new List<string>();
+
+        if (launcher.Enabled)
+        {
+            if (string.IsNullOrWhiteSpace(launcher.ConnectHost))
+            {
+                warnings.Add("Не указан адрес сервера для подключения — в launcher.json попадёт заглушка.");
+            }
+
+            var serverMods = profile.ModList.Count(m => m.Enabled && !m.ServerOnly);
+            if (launcher.ModsFromServer && serverMods == 0)
+            {
+                warnings.Add("У сервера нет клиентских модов — игроки смогут зайти только на ванильный сервер.");
+            }
+
+            if (launcher.CheckEnabled && !launcher.CheckRequired)
+            {
+                warnings.Add("Проверки включены, но не обязательны: нарушения отправляются, игрока не блокируют.");
+            }
+
+            if (launcher.TelemetryEnabled && string.IsNullOrEmpty(profile.Tracker.ApiToken))
+            {
+                warnings.Add("Нет токена связи — телеметрия не сможет авторизоваться в панели.");
+            }
+        }
+
+        return new
+        {
+            enabled = launcher.Enabled,
+            settings = launcher,
+            serverMods = profile.ModList
+                .Where(m => m.Enabled && !m.ServerOnly)
+                .Select(m => new { id = m.WorkshopId, name = m.Name })
+                .ToArray(),
+            warnings
+        };
+    }
+}

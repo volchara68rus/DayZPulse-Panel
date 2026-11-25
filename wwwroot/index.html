@@ -66,6 +66,8 @@
         <span class="ic">⛁</span><span class="nlabel">Резервные копии</span></button>
       <button type="button" data-view="schedule" data-tip="Расписание">
         <span class="ic">⏱</span><span class="nlabel">Расписание</span></button>
+      <button type="button" data-view="launcher" data-tip="Лаунчер">
+        <span class="ic">🚀</span><span class="nlabel">Лаунчер</span></button>
     </div>
   </nav>
 
@@ -1122,6 +1124,162 @@
           <thead><tr><th>Время</th><th>Задача</th><th>Тип</th><th>Результат</th><th>Сообщение</th></tr></thead>
           <tbody id="jobHistory"></tbody>
         </table>
+      </div>
+    </section>
+
+    <!-- ==================== ЛАУНЧЕР ==================== -->
+    <section class="view" id="view-launcher">
+      <div class="card">
+        <div class="qc-head">
+          <h2><span class="ic">🚀</span>Клиентский лаунчер</h2>
+          <button class="btn ghost sm" id="launcherExport" type="button">Скачать launcher.json</button>
+          <button class="btn primary sm" id="launcherSave" type="button">Сохранить</button>
+        </div>
+        <div class="help" style="margin-bottom:14px">
+          Панель — редактор конфига лаунчера. Скачанный <span class="mono">launcher.json</span>
+          положите на свой сайт рядом с самим лаунчером: игроки берут конфиг оттуда.
+        </div>
+
+        <label class="sw-row" style="margin-bottom:16px">
+          <span>Включить лаунчер для этого сервера</span>
+          <span class="sw"><input type="checkbox" id="lcEnabled"><span></span></span>
+        </label>
+
+        <!-- Сводка/предупреждения. -->
+        <div id="launcherWarnings"></div>
+
+        <div id="launcherBody" class="hidden">
+          <div class="adv-group">Оформление</div>
+          <div class="form-grid">
+            <label class="field"><span>Заголовок</span>
+              <input type="text" id="lcTitle" maxlength="80" placeholder="(по умолчанию — имя сервера)">
+              <span class="help">Название на главной лаунчера.</span>
+            </label>
+            <label class="field"><span>Подзаголовок</span>
+              <input type="text" id="lcDescription" maxlength="160">
+              <span class="help">Короткое описание под названием.</span>
+            </label>
+            <label class="field"><span>Логотип (URL)</span>
+              <input type="text" id="lcLogoUrl" spellcheck="false" placeholder="https://...">
+              <span class="help">Картинка для шапки. Пусто — текст вместо лого.</span>
+            </label>
+            <label class="field"><span>Фон (URL)</span>
+              <input type="text" id="lcBackgroundUrl" spellcheck="false" placeholder="https://...">
+              <span class="help">Фоновая картинка лаунчера.</span>
+            </label>
+            <label class="field"><span>Акцентный цвет</span>
+              <input type="text" id="lcAccent" spellcheck="false" maxlength="7" placeholder="#3fb950">
+              <span class="help">HEX-цвет кнопок и подсветки.</span>
+            </label>
+            <label class="field"><span>Ник по умолчанию</span>
+              <input type="text" id="lcDefaultName" maxlength="32">
+              <span class="help">Имя игрока, которое лаунчер подставит в запуск.</span>
+            </label>
+          </div>
+
+          <label class="field" style="margin-top:14px"><span>Новости (Markdown)</span>
+            <textarea id="lcNews" class="small-area" rows="4"></textarea>
+            <span class="help">Показываются на главной лаунчера. Поддерживается разметка.</span>
+          </label>
+
+          <div class="adv-group" style="margin-top:18px">Подключение</div>
+          <div class="form-grid">
+            <label class="field"><span>Адрес сервера</span>
+              <input type="text" id="lcConnectHost" spellcheck="false" placeholder="play.example.com">
+              <span class="help">Хост или IP для <span class="mono">-connect</span>. Внутренний (127.0.0.1) не подойдёт — нужен внешний адрес.</span>
+            </label>
+            <label class="field"><span>Порт</span>
+              <input type="number" id="lcConnectPort" min="1" max="65535">
+              <span class="help">Игровой порт подключения (обычно тот же, что у сервера).</span>
+            </label>
+            <label class="field"><span>Пароль сервера</span>
+              <input type="text" id="lcPassword" spellcheck="false">
+              <span class="help">Если сервер под паролем — иначе пусто.</span>
+            </label>
+            <label class="field"><span>Сайт</span>
+              <input type="text" id="lcWebsiteUrl" spellcheck="false" placeholder="https://...">
+              <span class="help">Ссылка на сайт сервера.</span>
+            </label>
+            <label class="field"><span>Сообщество (Discord/форум)</span>
+              <input type="text" id="lcCommunityUrl" spellcheck="false" placeholder="https://...">
+              <span class="help">Ссылка для связи с игроками.</span>
+            </label>
+            <label class="field"><span>Доп. аргументы запуска</span>
+              <input type="text" id="lcExtraArguments" spellcheck="false" placeholder="-noSplash">
+              <span class="help">Добавятся к команде запуска DayZ на клиенте.</span>
+            </label>
+          </div>
+
+          <div class="adv-group" style="margin-top:18px">Моды</div>
+          <label class="sw-row">
+            <span>Брать клиентские моды из списка модов сервера</span>
+            <span class="sw"><input type="checkbox" id="lcModsFromServer"><span></span></span>
+          </label>
+          <div class="help" style="margin:6px 0 12px">
+            Клиентские моды (не «только сервер») уйдут игрокам как <span class="mono">-mod=</span>.
+          </div>
+          <div id="lcServerMods" class="pm-facts" style="margin-bottom:12px"></div>
+
+          <label class="sw-row" style="margin-bottom:14px">
+            <span>Разрешить вход без модов (с предупреждением)</span>
+            <span class="sw"><input type="checkbox" id="lcAllowWithoutMods"><span></span></span>
+          </label>
+
+          <div class="adv-group" style="margin-top:18px">Проверки и доступ</div>
+          <label class="sw-row">
+            <span>Клиентские проверки включены</span>
+            <span class="sw"><input type="checkbox" id="lcCheckEnabled"><span></span></span>
+          </label>
+          <div class="help" style="margin:6px 0 10px">
+            Сверка хешей файлов игры и поиск известных читов среди процессов.
+            Живой античит (защита от инжекта во время игры) лаунчером не делается —
+            это уровень драйвера (BattlEye).
+          </div>
+          <label class="sw-row" style="margin-bottom:12px">
+            <span>Проверки обязательны (не пускать при провале)</span>
+            <span class="sw"><input type="checkbox" id="lcCheckRequired"><span></span></span>
+          </label>
+          <div style="display:flex;flex-direction:column;gap:10px;margin-bottom:14px">
+            <label class="check"><input type="checkbox" id="lcCheckGameFiles"> Сверять файлы игры (хеши)</label>
+            <label class="check"><input type="checkbox" id="lcCheckProcesses"> Искать читы среди процессов</label>
+            <label class="check"><input type="checkbox" id="lcCollectSystemInfo"> Собирать сведения о системе (HWID, железо)</label>
+          </div>
+
+          <label class="sw-row" style="margin:14px 0">
+            <span>Только через лаунчер (кикать зашедших мимо)</span>
+            <span class="sw"><input type="checkbox" id="lcRequireLauncher"><span></span></span>
+          </label>
+          <label class="field" style="max-width:320px"><span>Время действия метки входа, с</span>
+            <input type="number" id="lcTicketSeconds" min="30" max="3600">
+            <span class="help">Столько секунд после запуска через лаунчер игрока пускают. Это фильтр,
+              а не запрет на уровне протокола DayZ: сторонний заход отсекается, подделка метки — нет.</span>
+          </label>
+
+          <div class="adv-group" style="margin-top:18px">Телеметрия</div>
+          <label class="sw-row">
+            <span>Отправлять данные игрока в панель</span>
+            <span class="sw"><input type="checkbox" id="lcTelemetryEnabled"><span></span></span>
+          </label>
+          <div class="help" style="margin:6px 0 10px">
+            Кто и когда зашёл, какие моды, проверки. Приходят в панель на этот сервер.
+          </div>
+          <div style="display:flex;flex-direction:column;gap:10px">
+            <label class="check"><input type="checkbox" id="lcSendModList"> Отправлять список модов клиента</label>
+            <label class="check"><input type="checkbox" id="lcSendSystemInfo"> Отправлять сведения о системе</label>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" id="launcherReportsCard" style="margin-top:16px">
+        <div class="qc-head">
+          <h2><span class="ic">📥</span>Отчёты лаунчера</h2>
+          <button class="btn ghost sm" id="launcherReportsReload" type="button">Обновить</button>
+        </div>
+        <table class="table">
+          <thead><tr><th>Время</th><th>Игрок</th><th>Действие</th><th>Версия</th><th>IP</th></tr></thead>
+          <tbody id="launcherReportRows"></tbody>
+        </table>
+        <div class="help" id="launcherReportsEmpty">Отчётов пока нет.</div>
       </div>
     </section>
 

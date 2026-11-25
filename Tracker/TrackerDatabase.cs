@@ -151,6 +151,24 @@ public sealed class TrackerDatabase
             CREATE INDEX IF NOT EXISTS ix_events_at ON events(at);
             CREATE INDEX IF NOT EXISTS ix_events_player ON events(player_id, at);
             CREATE INDEX IF NOT EXISTS ix_events_type ON events(type, at);
+
+            -- Данные от клиентского лаунчера: кто, когда, моды, система, проверки.
+            CREATE TABLE IF NOT EXISTS launcher_reports (
+                seq          INTEGER PRIMARY KEY AUTOINCREMENT,
+                at           TEXT NOT NULL,
+                player_id    TEXT NOT NULL DEFAULT '',
+                plain_id     TEXT NOT NULL DEFAULT '',
+                name         TEXT NOT NULL DEFAULT '',
+                action       TEXT NOT NULL DEFAULT '',
+                launcher_ver TEXT NOT NULL DEFAULT '',
+                ip           TEXT NOT NULL DEFAULT '',
+                mods         TEXT NOT NULL DEFAULT '',
+                system       TEXT NOT NULL DEFAULT '',
+                checks       TEXT NOT NULL DEFAULT '',
+                raw          TEXT NOT NULL DEFAULT ''
+            );
+            CREATE INDEX IF NOT EXISTS ix_launcher_at ON launcher_reports(at);
+            CREATE INDEX IF NOT EXISTS ix_launcher_player ON launcher_reports(player_id, at);
             """;
 
         command.ExecuteNonQuery();
@@ -776,6 +794,105 @@ public sealed class TrackerDatabase
         {
             // Чистка не критична.
         }
+    }
+
+    /// <summary>Добавляет отчёты клиентского лаунчера (и подчищает старые).</summary>
+    public void AddLauncherReports(IReadOnlyList<LauncherReport> reports, int retentionDays)
+    {
+        if (reports.Count == 0)
+        {
+            return;
+        }
+
+        using var connection = Open();
+        using var tx = connection.BeginTransaction();
+
+        using var command = connection.CreateCommand();
+        command.Transaction = tx;
+        command.CommandText = """
+            INSERT INTO launcher_reports
+                (at, player_id, plain_id, name, action, launcher_ver, ip, mods, system, checks, raw)
+            VALUES
+                ($at, $pid, $plain, $name, $action, $ver, $ip, $mods, $system, $checks, $raw);
+            """;
+
+        var pAt = command.Parameters.Add("$at", SqliteType.Text);
+        var pPid = command.Parameters.Add("$pid", SqliteType.Text);
+        var pPlain = command.Parameters.Add("$plain", SqliteType.Text);
+        var pName = command.Parameters.Add("$name", SqliteType.Text);
+        var pAction = command.Parameters.Add("$action", SqliteType.Text);
+        var pVer = command.Parameters.Add("$ver", SqliteType.Text);
+        var pIp = command.Parameters.Add("$ip", SqliteType.Text);
+        var pMods = command.Parameters.Add("$mods", SqliteType.Text);
+        var pSystem = command.Parameters.Add("$system", SqliteType.Text);
+        var pChecks = command.Parameters.Add("$checks", SqliteType.Text);
+        var pRaw = command.Parameters.Add("$raw", SqliteType.Text);
+
+        foreach (var r in reports)
+        {
+            pAt.Value = FormatTime(r.At);
+            pPid.Value = r.PlayerId;
+            pPlain.Value = r.PlainId;
+            pName.Value = r.Name;
+            pAction.Value = r.Action;
+            pVer.Value = r.LauncherVersion;
+            pIp.Value = r.Ip;
+            pMods.Value = r.Mods;
+            pSystem.Value = r.System;
+            pChecks.Value = r.Checks;
+            pRaw.Value = r.Raw;
+            command.ExecuteNonQuery();
+        }
+
+        using (var prune = connection.CreateCommand())
+        {
+            prune.Transaction = tx;
+            prune.CommandText = "DELETE FROM launcher_reports WHERE at < $cutoff;";
+            prune.Parameters.AddWithValue("$cutoff",
+                FormatTime(DateTimeOffset.UtcNow.AddDays(-Math.Clamp(retentionDays, 1, 365))));
+            prune.ExecuteNonQuery();
+        }
+
+        tx.Commit();
+    }
+
+    /// <summary>Последние отчёты лаунчера (новые сверху).</summary>
+    public IReadOnlyList<LauncherReport> LoadLauncherReports(int limit)
+    {
+        if (!File.Exists(_path))
+        {
+            return [];
+        }
+
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT at, player_id, plain_id, name, action, launcher_ver, ip, mods, system, checks, raw
+            FROM launcher_reports ORDER BY seq DESC LIMIT $limit;
+            """;
+        command.Parameters.AddWithValue("$limit", Math.Clamp(limit, 1, 500));
+
+        var result = new List<LauncherReport>();
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            result.Add(new LauncherReport
+            {
+                At = ParseTime(reader.GetString(0)),
+                PlayerId = reader.GetString(1),
+                PlainId = reader.GetString(2),
+                Name = reader.GetString(3),
+                Action = reader.GetString(4),
+                LauncherVersion = reader.GetString(5),
+                Ip = reader.GetString(6),
+                Mods = reader.GetString(7),
+                System = reader.GetString(8),
+                Checks = reader.GetString(9),
+                Raw = reader.GetString(10)
+            });
+        }
+
+        return result;
     }
 
     /// <summary>Читает значение из таблицы meta (для служебных отметок).</summary>

@@ -407,6 +407,9 @@ public sealed class TrackerService : BackgroundService
             {
                 database = new TrackerDatabase(DbPath(runtime.Id));
                 _databases[runtime.Id] = database;
+
+                // Отчёты лаунчера пишутся в ту же базу сервера.
+                runtime.LauncherDatabase = database;
             }
 
             return database;
