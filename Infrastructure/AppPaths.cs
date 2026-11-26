@@ -31,6 +31,16 @@ public static class AppPaths
     public static string WebRoot => Path.Combine(BaseDirectory, "wwwroot");
 
     /// <summary>
+    /// Эталонный (не настроенный) exe клиентского лаунчера: рядом с панелью,
+    /// в подкаталоге <c>launcher</c>. Кнопка «Собрать лаунчер» дописывает в
+    /// его копию готовый конфиг и отдаёт админу файл для игроков.
+    /// </summary>
+    public static string LauncherTemplateDirectory => Path.Combine(BaseDirectory, "launcher");
+
+    /// <summary>Куда складываются собранные exe лаунчера (доступно на запись).</summary>
+    public static string LauncherBuildDirectory => Path.Combine(DataRoot, "launcher");
+
+    /// <summary>
     /// Встроенная копия веб-части: всегда рядом с исполняемым файлом, даже
     /// если каталог данных вынесен флагом <c>--data-dir</c>. Служит основой,
     /// которую дополняет обновлённая веб-часть из <see cref="WebUiOverride"/>.

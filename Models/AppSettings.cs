@@ -16,6 +16,14 @@ public sealed class AppSettings
     /// <summary>Общие заметки панели для администраторов.</summary>
     public List<PanelNote> Notes { get; set; } = [];
 
+    /// <summary>
+    /// Клиентский лаунчер: <b>один exe на всю панель</b>, обслуживающий
+    /// несколько серверов списком. Здесь общая часть — оформление, проверки,
+    /// телеметрия; всё, что относится к конкретному серверу (адрес, моды,
+    /// метка входа), хранится в профиле сервера.
+    /// </summary>
+    public LauncherSharedSettings Launcher { get; set; } = new();
+
     /// <summary>Серверы DayZ, которыми управляет панель. Может быть пустым до добавления первого.</summary>
     public List<ServerProfile> Servers { get; set; } = [];
 
@@ -73,8 +81,8 @@ public sealed class ServerProfile
     /// <summary>Пресеты для выдачи игрокам на время.</summary>
     public List<GrantPreset> GrantPresets { get; set; } = [];
 
-    /// <summary>Настройки клиентского лаунчера, который раздаёт админ.</summary>
-    public LauncherSettings Launcher { get; set; } = new();
+    /// <summary>Запись этого сервера в общем лаунчере (адрес, моды, метки входа).</summary>
+    public ServerLauncherSettings Launcher { get; set; } = new();
 
     public static List<ConfigFileEntry> CreateDefaultConfigFiles() =>
     [
@@ -172,16 +180,17 @@ public sealed class ModSettings
 }
 
 /// <summary>
-/// Настройки клиентского лаунчера, который раздаёт админ. Панель — редактор
-/// этого конфига: раздел «Лаунчер» + экспорт <c>launcher.json</c>, который
-/// кладётся на сайт админа рядом с самим лаунчером.
+/// Общая часть настроек клиентского лаунчера: <b>один exe на всю панель</b>,
+/// который показывает игроку список серверов. Здесь оформление, проверки и
+/// телеметрия. Адрес, моды и метки входа — у каждого сервера свои
+/// (<see cref="ServerLauncherSettings"/>).
 /// </summary>
-public sealed class LauncherSettings
+public sealed class LauncherSharedSettings
 {
     /// <summary>Готовить и показывать раздел лаунчера (иначе он скрыт).</summary>
     public bool Enabled { get; set; }
 
-    /// <summary>Заголовок в лаунчере (по умолчанию — имя сервера).</summary>
+    /// <summary>Заголовок в лаунчере (обычно название проекта/сети).</summary>
     public string Title { get; set; } = "";
 
     /// <summary>Описание/подзаголовок под названием.</summary>
@@ -190,32 +199,18 @@ public sealed class LauncherSettings
     /// <summary>Новости в формате Markdown — показываются на главной лаунчера.</summary>
     public string News { get; set; } = "";
 
-    // ------------------------------------------------------------ подключение
-
-    /// <summary>
-    /// Адрес сервера для -connect. Пусто — берём внешний адрес, указанный админом,
-    /// или (если его нет) подставляем localhost как заглушку.
-    /// </summary>
-    public string ConnectHost { get; set; } = "";
-
-    /// <summary>Порт подключения (обычно игровой порт сервера).</summary>
-    public int ConnectPort { get; set; }
-
-    /// <summary>Пароль сервера (если задан в конфиге сервера).</summary>
-    public string Password { get; set; } = "";
-
     /// <summary>Предлагать игроку собственный ник (его можно менять в лаунчере).</summary>
     public string DefaultName { get; set; } = "";
 
-    /// <summary>Дополнительные аргументы запуска DayZ (пробелом).</summary>
+    /// <summary>Дополнительные аргументы запуска DayZ для всех серверов (пробелом).</summary>
     public string ExtraArguments { get; set; } = "";
 
     // ------------------------------------------------------------------ ссылки
 
-    /// <summary>Сайт сервера (ссылка в лаунчере).</summary>
+    /// <summary>Сайт проекта (ссылка в лаунчере).</summary>
     public string WebsiteUrl { get; set; } = "";
 
-    /// <summary>Discord/форум.</summary>
+    /// <summary>Discord/форум (ссылка в лаунчере).</summary>
     public string CommunityUrl { get; set; } = "";
 
     /// <summary>URL логотипа для шапки лаунчера.</summary>
@@ -226,30 +221,6 @@ public sealed class LauncherSettings
 
     /// <summary>Акцентный цвет интерфейса лаунчера (HEX).</summary>
     public string AccentColor { get; set; } = "#3fb950";
-
-    // ------------------------------------------------------------- моды и запуск
-
-    /// <summary>
-    /// Клиентские моды для лаунчера: id (Workshop) и имя. Формируется из
-    /// списка модов сервера, но можно переопределить (например, убрать служебные).
-    /// </summary>
-    public List<LauncherMod> Mods { get; set; } = [];
-
-    /// <summary>Автоматически подставлять клиентские моды из списка модов сервера.</summary>
-    public bool ModsFromServer { get; set; } = true;
-
-    /// <summary>Разрешить вход без мода/с урезанным набором (предупреждение, но пустить).</summary>
-    public bool AllowWithoutMods { get; set; } = true;
-
-    /// <summary>
-    /// Пускать на сервер только игроков, запустивших игру через лаунчер.
-    /// Мод при входе сверяет свежую «метку» лаунчера для этого игрока и кикает
-    /// остальных. Это фильтр, а не запрет на уровне протокола DayZ.
-    /// </summary>
-    public bool RequireLauncher { get; set; }
-
-    /// <summary>Сколько секунд действует метка входа через лаунчер.</summary>
-    public int LauncherTicketSeconds { get; set; } = 180;
 
     // ---------------------------------------------------------------- античит
 
@@ -295,6 +266,66 @@ public sealed class LauncherSettings
 
     /// <summary>Отправлять сведения о системе (HWID, железо).</summary>
     public bool SendSystemInfo { get; set; } = true;
+
+    /// <summary>
+    /// Имя собранного exe лаунчера: админ скачивает его из панели — это
+    /// готовый файл с вшитым конфигом. Нужно, чтобы подпись и имя файла
+    /// совпадали у всех серверов.
+    /// </summary>
+    public string ExeName { get; set; } = "DayZPulseLauncher.exe";
+
+    /// <summary>Папка, куда складывается собранный exe (по умолчанию — каталог данных).</summary>
+    public string BuildDirectory { get; set; } = "";
+}
+
+/// <summary>
+/// Настройки лаунчера для одного сервера: адрес подключения, клиентские моды
+/// и фильтр «только через лаунчер». Эти записи образуют список серверов
+/// внутри одного <c>launcher.json</c>.
+/// </summary>
+public sealed class ServerLauncherSettings
+{
+    /// <summary>Показывать этот сервер в лаунчере.</summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>
+    /// Адрес сервера для -connect. Пусто — берём внешний адрес, указанный админом,
+    /// или (если его нет) подставляем localhost как заглушку.
+    /// </summary>
+    public string ConnectHost { get; set; } = "";
+
+    /// <summary>Порт подключения (обычно игровой порт сервера).</summary>
+    public int ConnectPort { get; set; }
+
+    /// <summary>Пароль сервера (если задан в конфиге сервера).</summary>
+    public string Password { get; set; } = "";
+
+    /// <summary>Короткое описание сервера в списке лаунчера.</summary>
+    public string Description { get; set; } = "";
+
+    // ------------------------------------------------------------- моды и запуск
+
+    /// <summary>
+    /// Клиентские моды для лаунчера: id (Workshop) и имя. Формируется из
+    /// списка модов сервера, но можно переопределить (например, убрать служебные).
+    /// </summary>
+    public List<LauncherMod> Mods { get; set; } = [];
+
+    /// <summary>Автоматически подставлять клиентские моды из списка модов сервера.</summary>
+    public bool ModsFromServer { get; set; } = true;
+
+    /// <summary>Разрешить вход без мода/с урезанным набором (предупреждение, но пустить).</summary>
+    public bool AllowWithoutMods { get; set; } = true;
+
+    /// <summary>
+    /// Пускать на сервер только игроков, запустивших игру через лаунчер.
+    /// Мод при входе сверяет свежую «метку» лаунчера для этого игрока и кикает
+    /// остальных. Это фильтр, а не запрет на уровне протокола DayZ.
+    /// </summary>
+    public bool RequireLauncher { get; set; }
+
+    /// <summary>Сколько секунд действует метка входа через лаунчер.</summary>
+    public int LauncherTicketSeconds { get; set; } = 180;
 }
 
 /// <summary>Мод для лаунчера: id в Workshop и отображаемое имя.</summary>

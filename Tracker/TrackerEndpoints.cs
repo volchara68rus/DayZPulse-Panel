@@ -718,14 +718,132 @@ public static class TrackerEndpoints
         });
 
         // ------------------------------------------------------------ лаунчер
+        //
+        // Лаунчер — один exe на всю панель со списком серверов. Поэтому общая
+        // часть (оформление, проверки, телеметрия) живёт на уровне панели, а в
+        // профиле сервера хранится только его запись: адрес, моды, метки входа.
 
-        api.MapGet("/servers/{serverId}/launcher", (string serverId, ServerRegistry registry) =>
+        // Общие настройки лаунчера + список серверов и предупреждения.
+        api.MapGet("/launcher", (SettingsStore store) =>
+            Results.Ok(LauncherService.Describe(store.Current)));
+
+        // Сохранение общей части.
+        api.MapPut("/launcher", (LauncherSharedSettings settings, SettingsStore store,
+            AuditLog audit, HttpContext ctx) =>
         {
-            var runtime = Require(registry, serverId);
-            return Results.Ok(LauncherService.Describe(runtime.Profile));
+            store.Update(app => app.Launcher = settings);
+            audit.Write(Actor(ctx), "launcher.save", null, null);
+            return Results.Ok(LauncherService.Describe(store.Current));
         });
 
-        api.MapPut("/servers/{serverId}/launcher", (LauncherSettings settings, string serverId,
+        // Общая часть + записи серверов одним сохранением: так форма
+        // «Лаунчер» отправляет и оформление, и список серверов сразу.
+        api.MapPut("/launcher/all", (LauncherSaveRequest request, SettingsStore store,
+            ServerRegistry registry, TrackerService tracker, AuditLog audit, HttpContext ctx) =>
+        {
+            var shared = request.Shared ?? new LauncherSharedSettings();
+            var servers = request.Servers ?? [];
+
+            store.Update(app =>
+            {
+                app.Launcher = shared;
+
+                foreach (var entry in servers)
+                {
+                    var profile = app.Servers.FirstOrDefault(p =>
+                        string.Equals(p.Id, entry.Id, StringComparison.OrdinalIgnoreCase));
+
+                    if (profile is null)
+                    {
+                        continue;
+                    }
+
+                    profile.Launcher ??= new ServerLauncherSettings();
+                    profile.Launcher.Enabled = entry.Enabled;
+                    profile.Launcher.ConnectHost = entry.ConnectHost ?? "";
+                    profile.Launcher.ConnectPort = entry.ConnectPort;
+                    profile.Launcher.Password = entry.Password ?? "";
+                    profile.Launcher.Description = entry.Description ?? "";
+                    profile.Launcher.ModsFromServer = entry.ModsFromServer;
+                    profile.Launcher.AllowWithoutMods = entry.AllowWithoutMods;
+                    profile.Launcher.RequireLauncher = entry.RequireLauncher;
+                    profile.Launcher.LauncherTicketSeconds = entry.LauncherTicketSeconds;
+                }
+            });
+
+            registry.Sync();
+
+            // Пересобираем config.json модов: там REQUIRE_LAUNCHER и ссылка на лаунчер.
+            foreach (var runtime in registry.All)
+            {
+                tracker.WriteModConfig(runtime);
+            }
+
+            audit.Write(Actor(ctx), "launcher.save", $"{servers.Count} сервер(ов)", null);
+            return Results.Ok(LauncherService.Describe(store.Current));
+        });
+
+        // Готовый launcher.json (скачивается файлом).
+        api.MapGet("/launcher/export", (SettingsStore store) =>
+        {
+            var baseUrl = $"http://127.0.0.1:{store.EffectiveWeb.Port}";
+            var json = Json.Serialize(LauncherService.Build(store.Current, baseUrl));
+            return Results.File(System.Text.Encoding.UTF8.GetBytes(json),
+                "application/json", "launcher.json");
+        });
+
+        // Есть ли эталонный лаунчер для сборки (иначе кнопка неактивна).
+        api.MapGet("/launcher/build", (SettingsStore store) =>
+        {
+            var current = store.Current;
+            var output = LauncherBuildService.OutputPath(current);
+            var exists = File.Exists(output);
+
+            return Results.Ok(new
+            {
+                template = LauncherBuildService.TemplateExists(current),
+                exeName = current.Launcher.ExeName,
+                built = exists,
+                size = exists ? new FileInfo(output).Length : 0,
+                updated = exists ? File.GetLastWriteTime(output) : (DateTime?)null
+            });
+        });
+
+        // Собрать exe лаунчера с вшитым конфигом.
+        api.MapPost("/launcher/build", (SettingsStore store, AuditLog audit, HttpContext ctx) =>
+        {
+            var baseUrl = $"http://127.0.0.1:{store.EffectiveWeb.Port}";
+            var result = LauncherBuildService.Build(store.Current, baseUrl);
+
+            if (!result.Ok)
+            {
+                return Results.BadRequest(new { error = result.Error });
+            }
+
+            audit.Write(Actor(ctx), "launcher.build", Path.GetFileName(result.Path), null);
+            return Results.Ok(new { ok = true, name = Path.GetFileName(result.Path), size = result.Size });
+        });
+
+        // Скачать собранный exe.
+        api.MapGet("/launcher/download", (SettingsStore store) =>
+        {
+            var path = LauncherBuildService.OutputPath(store.Current);
+
+            return File.Exists(path)
+                ? Results.File(path, "application/octet-stream", Path.GetFileName(path))
+                : Results.NotFound(new { error = "Лаунчер ещё не собран." });
+        });
+
+        // ----------------------------- запись сервера (совместимость со старой формой)
+
+        api.MapGet("/servers/{serverId}/launcher", (string serverId, ServerRegistry registry,
+            SettingsStore store) =>
+        {
+            Require(registry, serverId);
+            return Results.Ok(LauncherService.Describe(store.Current));
+        });
+
+        api.MapPut("/servers/{serverId}/launcher", (ServerLauncherSettings settings, string serverId,
             SettingsStore store, ServerRegistry registry, TrackerService tracker, AuditLog audit, HttpContext ctx) =>
         {
             store.UpdateServer(serverId, profile => profile.Launcher = settings);
@@ -735,17 +853,16 @@ public static class TrackerEndpoints
             tracker.WriteModConfig(Require(registry, serverId));
             audit.Write(Actor(ctx), "launcher.save", serverId, null);
 
-            var runtime = Require(registry, serverId);
-            return Results.Ok(LauncherService.Describe(runtime.Profile));
+            return Results.Ok(LauncherService.Describe(store.Current));
         });
 
         // Готовый launcher.json для сайта админа (скачивается файлом).
         api.MapGet("/servers/{serverId}/launcher/export", (string serverId, ServerRegistry registry,
             SettingsStore settings) =>
         {
-            var runtime = Require(registry, serverId);
+            Require(registry, serverId);
             var baseUrl = $"http://127.0.0.1:{settings.EffectiveWeb.Port}";
-            var json = Infrastructure.Json.Serialize(LauncherService.Build(runtime.Profile, baseUrl));
+            var json = Infrastructure.Json.Serialize(LauncherService.Build(settings.Current, baseUrl));
             return Results.File(System.Text.Encoding.UTF8.GetBytes(json),
                 "application/json", "launcher.json");
         });
@@ -757,19 +874,23 @@ public static class TrackerEndpoints
             var runtime = Require(registry, serverId);
             var reports = runtime.LauncherDatabase?.LoadLauncherReports(limit ?? 100) ?? [];
 
-            return Results.Ok(reports.Select(r => new
-            {
-                at = r.At,
-                id = r.PlayerId,
-                plainId = r.PlainId,
-                name = r.Name,
-                action = r.Action,
-                launcherVersion = r.LauncherVersion,
-                ip = r.Ip,
-                mods = SafeJson(r.Mods),
-                system = SafeJson(r.System),
-                checks = SafeJson(r.Checks)
-            }));
+            return Results.Ok(reports.Select(r => ReportDto(runtime, r)));
+        });
+
+        // Те же отчёты, но сразу по всем серверам — для общепанельного раздела.
+        api.MapGet("/launcher/reports", (int? limit, ServerRegistry registry) =>
+        {
+            var perServer = Math.Clamp(limit ?? 100, 1, 500);
+
+            var rows = registry.All
+                .SelectMany(runtime => (runtime.LauncherDatabase?.LoadLauncherReports(perServer) ?? [])
+                    .Select(r => (Runtime: runtime, Report: r)))
+                .OrderByDescending(x => x.Report.At)
+                .Take(perServer)
+                .Select(x => ReportDto(x.Runtime, x.Report))
+                .ToArray();
+
+            return Results.Ok(rows);
         });
 
         // Сохранение настроек аддона античита (пороги, очки, журнал) в его config.json.
@@ -2206,6 +2327,23 @@ public static class TrackerEndpoints
     private static string Actor(HttpContext ctx) =>
         ctx.Items.TryGetValue("actor", out var value) && value is string actor ? actor : "неизвестно";
 
+    /// <summary>Отчёт лаунчера в виде ответа API (с именем сервера).</summary>
+    private static object ReportDto(ServerRuntime runtime, LauncherReport r) => new
+    {
+        at = r.At,
+        serverId = runtime.Id,
+        serverName = runtime.Name,
+        id = r.PlayerId,
+        plainId = r.PlainId,
+        name = r.Name,
+        action = r.Action,
+        launcherVersion = r.LauncherVersion,
+        ip = r.Ip,
+        mods = SafeJson(r.Mods),
+        system = SafeJson(r.System),
+        checks = SafeJson(r.Checks)
+    };
+
     /// <summary>
     /// Разбирает сохранённую JSON-строку в элемент ответа. Пусто или битый
     /// JSON — вернём null, чтобы ответ не падал.
@@ -2277,6 +2415,16 @@ public static class TrackerEndpoints
     public sealed record TrackerConfigRequest(
         bool? Enabled, string? ServerId, int? StaleSeconds, int? RetentionDays,
         bool? ReadAdminLogs, bool? AutoConfigureMod, string? Token);
+
+    /// <summary>Сохранение раздела «Лаунчер»: общая часть + записи серверов.</summary>
+    public sealed record LauncherSaveRequest(
+        LauncherSharedSettings? Shared, List<LauncherServerEntry>? Servers);
+
+    /// <summary>Запись сервера в лаунчере из формы панели.</summary>
+    public sealed record LauncherServerEntry(
+        string Id, bool Enabled, string? ConnectHost, int ConnectPort, string? Password,
+        string? Description, bool ModsFromServer, bool AllowWithoutMods,
+        bool RequireLauncher, int LauncherTicketSeconds);
 }
 
 /// <summary>Преобразование состояния сервера в ответ API.</summary>

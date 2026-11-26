@@ -19,6 +19,7 @@ const Admins = (() => {
         ['anticheat', 'Античит'],
         ['backups', 'Резервные копии'],
         ['schedule', 'Расписание'],
+        ['launcher', 'Лаунчер'],
         ['service', 'Служба'],
         ['settings', 'Настройки'],
         ['security', 'Безопасность']

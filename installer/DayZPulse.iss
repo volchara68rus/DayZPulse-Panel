@@ -14,7 +14,7 @@
 ; ------------------------------------------------------------
 
 #ifndef AppVersion
-  #define AppVersion "2.2.6"
+  #define AppVersion "2.2.7"
 #endif
 
 #define AppName "DayZ Pulse"
@@ -69,6 +69,11 @@ Name: "{commonappdata}\{#DataFolder}\data"; Permissions: users-modify
 [Files]
 ; Публикация панели целиком (один exe + wwwroot).
 Source: "..\dist\app\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+; Эталонный exe клиентского лаунчера: панель по кнопке «Собрать лаунчер»
+; дописывает в его копию готовый конфиг. Кладём в каталог данных панели
+; (DAYZPULSE_HOME), откуда панель его и читает. Файл необязателен.
+Source: "..\launcher\DayZPulseLauncher.exe"; DestDir: "{commonappdata}\{#DataFolder}\launcher"; Flags: ignoreversion skipifsourcedoesntexist
 
 [InstallDelete]
 ; При обновлении убираем остатки прежних сборок (dll, pdb, локализации).

@@ -163,6 +163,7 @@ public sealed class SettingsStore
             profile.SpawnKits ??= new SpawnKits();
             profile.ModList ??= [];
             profile.GrantPresets ??= [];
+            profile.Launcher ??= new ServerLauncherSettings();
 
             if (string.IsNullOrWhiteSpace(profile.Tracker.ServerId))
             {

@@ -182,7 +182,9 @@ public static class ModConfigWriter
 
                 // Только через лаунчер: мод проверяет метку входа при подключении.
                 ["REQUIRE_LAUNCHER"] = profile.Launcher?.RequireLauncher ?? false,
-                ["LAUNCHER_URL"] = profile.Launcher?.WebsiteUrl ?? ""
+                ["LAUNCHER_URL"] = profile.Launcher?.RequireLauncher == true
+                    ? settingsStore.Current.Launcher.WebsiteUrl
+                    : ""
             };
 
             if (File.Exists(path))

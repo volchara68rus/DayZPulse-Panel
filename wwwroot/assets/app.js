@@ -32,7 +32,7 @@ const TITLES = {
 
 /** Разделы, которые требуют выбранного сервера. */
 const SERVER_VIEWS = ['dashboard', 'console', 'configs', 'mods', 'logs', 'players', 'livemap', 'chat', 'anticheat',
-    'backups', 'schedule', 'launcher', 'settings'];
+    'backups', 'schedule', 'settings'];
 
 const $ = (id) => document.getElementById(id);
 
@@ -4317,10 +4317,10 @@ const JOB_TYPES = { start: 'Запуск', stop: 'Остановка', restart: 
 // Текущее состояние раздела «Лаунчер» (для сравнения при сохранении).
 let launcherState = null;
 
-/** Загружает настройки лаунчера, список модов сервера и отчёты. */
+/** Загружает настройки лаунчера, список серверов и отчёты. */
 async function loadLauncher() {
     try {
-        const data = await api(sp('/launcher'));
+        const data = await api('/launcher');
         launcherState = data;
         const s = data.settings ?? {};
 
@@ -4337,15 +4337,11 @@ async function loadLauncher() {
         set('lcAccent', s.accentColor || '#3fb950');
         set('lcDefaultName', s.defaultName);
         set('lcNews', s.news);
-        set('lcConnectHost', s.connectHost);
-        set('lcConnectPort', s.connectPort || '');
-        set('lcPassword', s.password);
         set('lcWebsiteUrl', s.websiteUrl);
         set('lcCommunityUrl', s.communityUrl);
         set('lcExtraArguments', s.extraArguments);
-
-        check('lcModsFromServer', s.modsFromServer !== false);
-        check('lcAllowWithoutMods', s.allowWithoutMods !== false);
+        set('lcExeName', s.exeName || 'DayZPulseLauncher.exe');
+        set('lcBuildDirectory', s.buildDirectory);
 
         check('lcCheckEnabled', s.checkEnabled);
         check('lcCheckRequired', s.checkRequired);
@@ -4353,36 +4349,170 @@ async function loadLauncher() {
         check('lcCheckProcesses', s.checkProcesses !== false);
         check('lcCollectSystemInfo', s.collectSystemInfo !== false);
 
-        check('lcRequireLauncher', s.requireLauncher);
-        set('lcTicketSeconds', s.launcherTicketSeconds || 180);
-
         check('lcTelemetryEnabled', s.telemetryEnabled !== false);
         set('lcTelemetryBaseUrl', s.telemetryBaseUrl);
         check('lcSendModList', s.sendModList !== false);
         check('lcSendSystemInfo', s.sendSystemInfo !== false);
 
-        // Клиентские моды сервера (показываем, что уйдёт игрокам).
-        const mods = $('lcServerMods');
-        if (mods) {
-            clearChildren(mods);
-            const list = data.serverMods ?? [];
-            if (list.length === 0) {
-                const hint = document.createElement('div');
-                hint.className = 'help';
-                hint.textContent = 'У сервера нет клиентских модов — игроки зайдут на ванильную сборку.';
-                mods.appendChild(hint);
-            } else {
-                for (const m of list) {
-                    mods.appendChild(factTile(m.name || m.id, m.id, false));
-                }
-            }
-        }
-
+        renderLauncherServers(data.servers ?? []);
         renderLauncherWarnings(data.warnings ?? []);
+        loadLauncherBuild();
         loadLauncherReports();
     } catch (error) {
         toast('Настройки лаунчера недоступны', error.message, 'error');
     }
+}
+
+/** Карточки серверов: у каждого свой адрес, моды и фильтр входа. */
+function renderLauncherServers(servers) {
+    const box = $('launcherServers');
+    if (!box) return;
+
+    clearChildren(box);
+
+    if (!servers.length) {
+        const hint = document.createElement('div');
+        hint.className = 'help';
+        hint.textContent = 'Сначала добавьте сервер — здесь появятся его настройки в лаунчере.';
+        box.appendChild(hint);
+        return;
+    }
+
+    for (const s of servers) {
+        box.appendChild(launcherServerCard(s));
+    }
+}
+
+/** Одна карточка сервера в списке лаунчера. */
+function launcherServerCard(s) {
+    const card = document.createElement('div');
+    card.className = 'srv-update';
+    card.style.flexDirection = 'column';
+    card.style.alignItems = 'stretch';
+    card.dataset.serverId = s.id;
+
+    const head = document.createElement('label');
+    head.className = 'sw-row';
+    head.style.margin = '0 0 10px';
+
+    const title = document.createElement('span');
+    title.textContent = s.name || s.id;
+    if (s.mapLabel) {
+        const map = document.createElement('small');
+        map.className = 'muted';
+        map.textContent = ' · ' + s.mapLabel;
+        title.appendChild(map);
+    }
+    head.appendChild(title);
+
+    const sw = document.createElement('span');
+    sw.className = 'sw';
+    const enable = document.createElement('input');
+    enable.type = 'checkbox';
+    enable.checked = !!s.enabled;
+    enable.dataset.role = 'enabled';
+    sw.appendChild(enable);
+    sw.appendChild(document.createElement('span'));
+    head.appendChild(sw);
+    card.appendChild(head);
+
+    const grid = document.createElement('div');
+    grid.className = 'form-grid';
+    grid.dataset.role = 'body';
+    grid.style.display = s.enabled ? '' : 'none';
+
+    grid.appendChild(launcherField('Адрес сервера', 'connectHost', s.connectHost, 'play.example.com',
+        'Хост или IP для -connect. Нужен внешний адрес, не 127.0.0.1.'));
+    grid.appendChild(launcherField('Порт', 'connectPort', s.connectPort, '', 'Игровой порт подключения.', 'number'));
+    grid.appendChild(launcherField('Пароль сервера', 'password', s.password, '', 'Пусто, если сервер без пароля.'));
+    grid.appendChild(launcherField('Описание в списке', 'description', s.description, '', 'Короткая строка под именем сервера.'));
+
+    const toggles = document.createElement('div');
+    toggles.style.display = 'flex';
+    toggles.style.flexDirection = 'column';
+    toggles.style.gap = '10px';
+    toggles.style.margin = '10px 0';
+
+    toggles.appendChild(launcherToggle('Брать клиентские моды из списка модов сервера', 'modsFromServer', s.modsFromServer, 'modsFromServer'));
+    toggles.appendChild(launcherToggle('Разрешить вход без модов (с предупреждением)', 'allowWithoutMods', s.allowWithoutMods, 'allowWithoutMods'));
+    toggles.appendChild(launcherToggle('Только через лаунчер (кикать зашедших мимо)', 'requireLauncher', s.requireLauncher, 'requireLauncher'));
+
+    grid.appendChild(toggles);
+
+    const ticket = launcherField('Время действия метки входа, с', 'launcherTicketSeconds', s.launcherTicketSeconds, '', 
+        'Столько секунд после запуска через лаунчер игрока пускают. Это фильтр, а не запрет на уровне протокола DayZ.', 'number');
+    grid.appendChild(ticket);
+
+    // Моды сервера: показываем, что уйдёт игрокам как -mod=.
+    const modsBox = document.createElement('div');
+    modsBox.className = 'pm-facts';
+    modsBox.dataset.role = 'mods';
+    const list = s.serverMods ?? [];
+    if (!list.length) {
+        const hint = document.createElement('div');
+        hint.className = 'help';
+        hint.textContent = 'У сервера нет клиентских модов — игроки зайдут на ванильную сборку.';
+        modsBox.appendChild(hint);
+    } else {
+        for (const m of list.slice(0, 12)) {
+            modsBox.appendChild(factTile(m.name || m.id, m.id, false));
+        }
+    }
+    grid.appendChild(modsBox);
+
+    card.appendChild(grid);
+
+    enable.addEventListener('change', () => {
+        grid.style.display = enable.checked ? '' : 'none';
+    });
+
+    return card;
+}
+
+/** Поле ввода внутри карточки сервера лаунчера. */
+function launcherField(label, role, value, placeholder, help, type = 'text') {
+    const field = document.createElement('label');
+    field.className = 'field';
+
+    const caption = document.createElement('span');
+    caption.textContent = label;
+    field.appendChild(caption);
+
+    const input = document.createElement('input');
+    input.type = type;
+    input.dataset.role = role;
+    if (placeholder) input.placeholder = placeholder;
+    if (value !== undefined && value !== null) input.value = value;
+    if (type === 'number') { input.min = role === 'launcherTicketSeconds' ? 30 : 1; input.max = role === 'launcherTicketSeconds' ? 3600 : 65535; }
+    field.appendChild(input);
+
+    if (help) {
+        const hint = document.createElement('span');
+        hint.className = 'help';
+        hint.textContent = help;
+        field.appendChild(hint);
+    }
+
+    return field;
+}
+
+/** Переключатель внутри карточки сервера лаунчера. */
+function launcherToggle(label, role, checked, key) {
+    const row = document.createElement('label');
+    row.className = 'check';
+
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.checked = !!checked;
+    input.dataset.role = role;
+    input.dataset.key = key;
+    row.appendChild(input);
+
+    const text = document.createElement('span');
+    text.textContent = ' ' + label;
+    row.appendChild(text);
+
+    return row;
 }
 
 /** Предупреждения конфигурации лаунчера. */
@@ -4404,9 +4534,9 @@ function renderLauncherWarnings(warnings) {
     }
 }
 
-/** Собирает настройки лаунчера из формы и сохраняет. */
+/** Собирает общую часть и все карточки серверов и сохраняет одним запросом. */
 async function saveLauncher() {
-    const body = {
+    const shared = {
         enabled: $('lcEnabled').checked,
         title: $('lcTitle').value.trim(),
         description: $('lcDescription').value.trim(),
@@ -4415,36 +4545,99 @@ async function saveLauncher() {
         accentColor: $('lcAccent').value.trim() || '#3fb950',
         defaultName: $('lcDefaultName').value.trim(),
         news: $('lcNews').value,
-        connectHost: $('lcConnectHost').value.trim(),
-        connectPort: Number($('lcConnectPort').value) || 0,
-        password: $('lcPassword').value,
         websiteUrl: $('lcWebsiteUrl').value.trim(),
         communityUrl: $('lcCommunityUrl').value.trim(),
         extraArguments: $('lcExtraArguments').value.trim(),
-        modsFromServer: $('lcModsFromServer').checked,
-        allowWithoutMods: $('lcAllowWithoutMods').checked,
+        exeName: $('lcExeName').value.trim() || 'DayZPulseLauncher.exe',
+        buildDirectory: $('lcBuildDirectory').value.trim(),
         checkEnabled: $('lcCheckEnabled').checked,
         checkRequired: $('lcCheckRequired').checked,
         checkGameFiles: $('lcCheckGameFiles').checked,
         checkProcesses: $('lcCheckProcesses').checked,
         collectSystemInfo: $('lcCollectSystemInfo').checked,
-        requireLauncher: $('lcRequireLauncher').checked,
-        launcherTicketSeconds: Number($('lcTicketSeconds').value) || 180,
         telemetryEnabled: $('lcTelemetryEnabled').checked,
         telemetryBaseUrl: $('lcTelemetryBaseUrl').value.trim(),
         sendModList: $('lcSendModList').checked,
         sendSystemInfo: $('lcSendSystemInfo').checked,
         // Ручной список модов не редактируется в панели — сохраняем как есть.
-        mods: launcherState?.settings?.mods ?? []
+        blockedProcesses: launcherState?.settings?.blockedProcesses ?? []
     };
 
+    const servers = [];
+    for (const card of $('launcherServers')?.children ?? []) {
+        const id = card.dataset?.serverId;
+        if (!id) continue;
+        const val = (role) => card.querySelector(`[data-role="${role}"]`);
+        servers.push({
+            id,
+            enabled: !!val('enabled')?.checked,
+            connectHost: val('connectHost')?.value.trim() ?? '',
+            connectPort: Number(val('connectPort')?.value) || 0,
+            password: val('password')?.value ?? '',
+            description: val('description')?.value.trim() ?? '',
+            modsFromServer: !!val('modsFromServer')?.checked,
+            allowWithoutMods: !!val('allowWithoutMods')?.checked,
+            requireLauncher: !!val('requireLauncher')?.checked,
+            launcherTicketSeconds: Number(val('launcherTicketSeconds')?.value) || 180
+        });
+    }
+
     try {
-        const data = await api(sp('/launcher'), { method: 'PUT', body });
+        const data = await api('/launcher/all', { method: 'PUT', body: { shared, servers } });
         launcherState = data;
+        renderLauncherServers(data.servers ?? []);
         renderLauncherWarnings(data.warnings ?? []);
         toast('Сохранено', 'Настройки лаунчера обновлены.', 'info');
     } catch (error) {
         toast('Не удалось сохранить', error.message, 'error');
+    }
+}
+
+/** Состояние сборки exe лаунчера. */
+async function loadLauncherBuild() {
+    const box = $('launcherBuildStatus');
+    const button = $('launcherBuild');
+    if (!box) return;
+
+    try {
+        const data = await api('/launcher/build');
+        // Кнопка активна, только если рядом с панелью лежит эталонный exe.
+        if (button) {
+            button.disabled = !data.template;
+            button.title = data.template ? 'Собрать exe с вшитым конфигом' : 'Нет эталонного exe лаунчера рядом с панелью';
+        }
+
+        if (!data.template) {
+            box.textContent = 'Эталонный exe лаунчера не найден рядом с панелью — сборка недоступна. ' +
+                'Соберите его в репозитории лаунчера (build-launcher.ps1).';
+            return;
+        }
+
+        box.textContent = data.built
+            ? `Готовый файл: ${data.exeName} · ${formatBytes(data.size)} · ${formatTime(data.updated)}`
+            : 'Собранных файлов пока нет — нажмите «Собрать лаунчер».';
+    } catch {
+        box.textContent = 'Не удалось получить состояние сборки.';
+    }
+}
+
+/** Собирает exe лаунчера с вшитым конфигом. */
+async function buildLauncher() {
+    const button = $('launcherBuild');
+    if (button) button.disabled = true;
+
+    try {
+        const data = await api('/launcher/build', { method: 'POST' });
+        toast('Лаунчер собран', `${data.name} · ${formatBytes(data.size)}`, 'info');
+
+        // Сразу отдаём файл админу — ему нужен именно готовый exe.
+        window.location.href = '/api/launcher/download';
+        loadLauncherBuild();
+    } catch (error) {
+        toast('Не удалось собрать', error.message, 'error');
+        loadLauncherBuild();
+    } finally {
+        if (button) button.disabled = false;
     }
 }
 
@@ -4454,7 +4647,7 @@ async function loadLauncherReports() {
     if (!tbody) return;
 
     try {
-        const rows = await api(sp('/launcher/reports?limit=100'));
+        const rows = await api('/launcher/reports?limit=100');
         clearChildren(tbody);
 
         const empty = $('launcherReportsEmpty');
@@ -4468,6 +4661,7 @@ async function loadLauncherReports() {
         for (const r of rows) {
             const tr = document.createElement('tr');
             tr.appendChild(cell(formatTime(r.at), 'mono'));
+            tr.appendChild(cell(r.serverName ?? '—'));
             tr.appendChild(cell(r.name || r.plainId || r.id || '—'));
             tr.appendChild(cell(LAUNCHER_ACTIONS[r.action] ?? r.action ?? '—'));
             tr.appendChild(cell(r.launcherVersion || '—', 'mono'));
@@ -4614,9 +4808,10 @@ $('jobCancelX').addEventListener('click', () => $('jobModal').classList.remove('
 /* ------------------------------------------------------------ лаунчер */
 
 $('launcherSave')?.addEventListener('click', saveLauncher);
+$('launcherBuild')?.addEventListener('click', buildLauncher);
 $('launcherExport')?.addEventListener('click', () => {
     // Файл отдаёт панель; скачиваем как launcher.json для сайта админа.
-    window.location.href = '/api' + sp('/launcher/export');
+    window.location.href = '/api/launcher/export';
 });
 $('launcherReportsReload')?.addEventListener('click', loadLauncherReports);
 $('lcEnabled')?.addEventListener('change', () => {

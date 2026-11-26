@@ -66,8 +66,6 @@
         <span class="ic">⛁</span><span class="nlabel">Резервные копии</span></button>
       <button type="button" data-view="schedule" data-tip="Расписание">
         <span class="ic">⏱</span><span class="nlabel">Расписание</span></button>
-      <button type="button" data-view="launcher" data-tip="Лаунчер">
-        <span class="ic">🚀</span><span class="nlabel">Лаунчер</span></button>
     </div>
   </nav>
 
@@ -80,6 +78,8 @@
       <button class="ibtn" id="sysMenuBtn" type="button" title="Система" aria-label="Система"
               aria-haspopup="menu" aria-expanded="false">⚙<span class="ibtn-dot hidden" id="sysMenuDot"></span></button>
       <div class="sysmenu hidden" id="sysMenu" role="menu">
+        <button type="button" data-view="launcher" data-tip="Лаунчер" role="menuitem">
+          <span class="ic">🚀</span>Лаунчер</button>
         <button type="button" data-view="service" data-tip="Служба Windows" role="menuitem">
           <span class="ic">⚑</span>Служба Windows<span class="menu-dot hidden" id="sysMenuUpdateBadge">обновление</span></button>
         <button type="button" data-view="settings" data-tip="Настройки" role="menuitem">
@@ -1133,15 +1133,18 @@
         <div class="qc-head">
           <h2><span class="ic">🚀</span>Клиентский лаунчер</h2>
           <button class="btn ghost sm" id="launcherExport" type="button">Скачать launcher.json</button>
+          <button class="btn primary sm" id="launcherBuild" type="button">Собрать лаунчер</button>
           <button class="btn primary sm" id="launcherSave" type="button">Сохранить</button>
         </div>
         <div class="help" style="margin-bottom:14px">
-          Панель — редактор конфига лаунчера. Скачанный <span class="mono">launcher.json</span>
-          положите на свой сайт рядом с самим лаунчером: игроки берут конфиг оттуда.
+          Один лаунчер на всю панель: игрок запускает его и выбирает сервер из списка.
+          Кнопка «Собрать лаунчер» берёт готовый exe и вшивает в него актуальный конфиг —
+          этот файл остаётся раздать игрокам (или положить на сайт рядом с
+          <span class="mono">launcher.json</span>).
         </div>
 
         <label class="sw-row" style="margin-bottom:16px">
-          <span>Включить лаунчер для этого сервера</span>
+          <span>Включить лаунчер для панели</span>
           <span class="sw"><input type="checkbox" id="lcEnabled"><span></span></span>
         </label>
 
@@ -1149,11 +1152,11 @@
         <div id="launcherWarnings"></div>
 
         <div id="launcherBody" class="hidden">
-          <div class="adv-group">Оформление</div>
+          <div class="adv-group">Оформление (общее для всех серверов)</div>
           <div class="form-grid">
             <label class="field"><span>Заголовок</span>
-              <input type="text" id="lcTitle" maxlength="80" placeholder="(по умолчанию — имя сервера)">
-              <span class="help">Название на главной лаунчера.</span>
+              <input type="text" id="lcTitle" maxlength="80" placeholder="DayZ Pulse">
+              <span class="help">Название проекта/сети в шапке лаунчера.</span>
             </label>
             <label class="field"><span>Подзаголовок</span>
               <input type="text" id="lcDescription" maxlength="160">
@@ -1175,30 +1178,9 @@
               <input type="text" id="lcDefaultName" maxlength="32">
               <span class="help">Имя игрока, которое лаунчер подставит в запуск.</span>
             </label>
-          </div>
-
-          <label class="field" style="margin-top:14px"><span>Новости (Markdown)</span>
-            <textarea id="lcNews" class="small-area" rows="4"></textarea>
-            <span class="help">Показываются на главной лаунчера. Поддерживается разметка.</span>
-          </label>
-
-          <div class="adv-group" style="margin-top:18px">Подключение</div>
-          <div class="form-grid">
-            <label class="field"><span>Адрес сервера</span>
-              <input type="text" id="lcConnectHost" spellcheck="false" placeholder="play.example.com">
-              <span class="help">Хост или IP для <span class="mono">-connect</span>. Внутренний (127.0.0.1) не подойдёт — нужен внешний адрес.</span>
-            </label>
-            <label class="field"><span>Порт</span>
-              <input type="number" id="lcConnectPort" min="1" max="65535">
-              <span class="help">Игровой порт подключения (обычно тот же, что у сервера).</span>
-            </label>
-            <label class="field"><span>Пароль сервера</span>
-              <input type="text" id="lcPassword" spellcheck="false">
-              <span class="help">Если сервер под паролем — иначе пусто.</span>
-            </label>
             <label class="field"><span>Сайт</span>
               <input type="text" id="lcWebsiteUrl" spellcheck="false" placeholder="https://...">
-              <span class="help">Ссылка на сайт сервера.</span>
+              <span class="help">Ссылка на сайт проекта.</span>
             </label>
             <label class="field"><span>Сообщество (Discord/форум)</span>
               <input type="text" id="lcCommunityUrl" spellcheck="false" placeholder="https://...">
@@ -1210,22 +1192,12 @@
             </label>
           </div>
 
-          <div class="adv-group" style="margin-top:18px">Моды</div>
-          <label class="sw-row">
-            <span>Брать клиентские моды из списка модов сервера</span>
-            <span class="sw"><input type="checkbox" id="lcModsFromServer"><span></span></span>
-          </label>
-          <div class="help" style="margin:6px 0 12px">
-            Клиентские моды (не «только сервер») уйдут игрокам как <span class="mono">-mod=</span>.
-          </div>
-          <div id="lcServerMods" class="pm-facts" style="margin-bottom:12px"></div>
-
-          <label class="sw-row" style="margin-bottom:14px">
-            <span>Разрешить вход без модов (с предупреждением)</span>
-            <span class="sw"><input type="checkbox" id="lcAllowWithoutMods"><span></span></span>
+          <label class="field" style="margin-top:14px"><span>Новости (Markdown)</span>
+            <textarea id="lcNews" class="small-area" rows="4"></textarea>
+            <span class="help">Показываются на главной лаунчера. Поддерживается разметка.</span>
           </label>
 
-          <div class="adv-group" style="margin-top:18px">Проверки и доступ</div>
+          <div class="adv-group" style="margin-top:18px">Проверки (общие)</div>
           <label class="sw-row">
             <span>Клиентские проверки включены</span>
             <span class="sw"><input type="checkbox" id="lcCheckEnabled"><span></span></span>
@@ -1245,23 +1217,14 @@
             <label class="check"><input type="checkbox" id="lcCollectSystemInfo"> Собирать сведения о системе (HWID, железо)</label>
           </div>
 
-          <label class="sw-row" style="margin:14px 0">
-            <span>Только через лаунчер (кикать зашедших мимо)</span>
-            <span class="sw"><input type="checkbox" id="lcRequireLauncher"><span></span></span>
-          </label>
-          <label class="field" style="max-width:320px"><span>Время действия метки входа, с</span>
-            <input type="number" id="lcTicketSeconds" min="30" max="3600">
-            <span class="help">Столько секунд после запуска через лаунчер игрока пускают. Это фильтр,
-              а не запрет на уровне протокола DayZ: сторонний заход отсекается, подделка метки — нет.</span>
-          </label>
-
-          <div class="adv-group" style="margin-top:18px">Телеметрия</div>
+          <div class="adv-group" style="margin-top:18px">Телеметрия (общая)</div>
           <label class="sw-row">
             <span>Отправлять данные игрока в панель</span>
             <span class="sw"><input type="checkbox" id="lcTelemetryEnabled"><span></span></span>
           </label>
           <div class="help" style="margin:6px 0 10px">
-            Кто и когда зашёл, какие моды, проверки. Приходят в панель на этот сервер.
+            Кто и когда зашёл, какие моды, проверки. Приходят в панель на тот сервер,
+            с которого игрок запустился (у каждого сервера свой токен).
           </div>
           <label class="field" style="max-width:520px;margin-bottom:14px"><span>Публичный адрес панели для телеметрии</span>
             <input type="text" id="lcTelemetryBaseUrl" spellcheck="false" placeholder="https://panel.example.com">
@@ -1272,6 +1235,25 @@
             <label class="check"><input type="checkbox" id="lcSendModList"> Отправлять список модов клиента</label>
             <label class="check"><input type="checkbox" id="lcSendSystemInfo"> Отправлять сведения о системе</label>
           </div>
+
+          <div class="adv-group" style="margin-top:18px">Сборка exe</div>
+          <div class="form-grid">
+            <label class="field"><span>Имя файла лаунчера</span>
+              <input type="text" id="lcExeName" spellcheck="false" placeholder="DayZPulseLauncher.exe">
+              <span class="help">Как будет называться собранный exe.</span>
+            </label>
+            <label class="field"><span>Папка сборки</span>
+              <input type="text" id="lcBuildDirectory" spellcheck="false" placeholder="(по умолчанию — каталог данных)">
+              <span class="help">Куда панель положит готовый exe. Пусто — внутренняя папка.</span>
+            </label>
+          </div>
+          <div id="launcherBuildStatus" class="help" style="margin:10px 0"></div>
+
+          <div class="adv-group" style="margin-top:18px">Серверы в лаунчере</div>
+          <div class="help" style="margin:6px 0 12px">
+            Отметьте серверы, которые игрок увидит в списке. Адрес, пароль и моды — у каждого свои.
+          </div>
+          <div id="launcherServers"></div>
         </div>
       </div>
 
@@ -1281,7 +1263,7 @@
           <button class="btn ghost sm" id="launcherReportsReload" type="button">Обновить</button>
         </div>
         <table class="table">
-          <thead><tr><th>Время</th><th>Игрок</th><th>Действие</th><th>Версия</th><th>IP</th></tr></thead>
+          <thead><tr><th>Время</th><th>Сервер</th><th>Игрок</th><th>Действие</th><th>Версия</th><th>IP</th></tr></thead>
           <tbody id="launcherReportRows"></tbody>
         </table>
         <div class="help" id="launcherReportsEmpty">Отчётов пока нет.</div>
