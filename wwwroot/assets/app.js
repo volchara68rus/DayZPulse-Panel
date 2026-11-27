@@ -4426,6 +4426,8 @@ function launcherServerCard(s) {
     grid.appendChild(launcherField('Порт', 'connectPort', s.connectPort, '', 'Игровой порт подключения.', 'number'));
     grid.appendChild(launcherField('Пароль сервера', 'password', s.password, '', 'Пусто, если сервер без пароля.'));
     grid.appendChild(launcherField('Описание в списке', 'description', s.description, '', 'Короткая строка под именем сервера.'));
+    grid.appendChild(launcherField('Обложка карточки (URL)', 'cover', s.cover, 'https://.../cover.jpg',
+        'Картинка для карточки сервера в лаунчере. Рекомендуется 1200×800. Пусто — градиент от цвета.'));
 
     const toggles = document.createElement('div');
     toggles.style.display = 'flex';
@@ -4575,6 +4577,7 @@ async function saveLauncher() {
             connectPort: Number(val('connectPort')?.value) || 0,
             password: val('password')?.value ?? '',
             description: val('description')?.value.trim() ?? '',
+            cover: val('cover')?.value.trim() ?? '',
             modsFromServer: !!val('modsFromServer')?.checked,
             allowWithoutMods: !!val('allowWithoutMods')?.checked,
             requireLauncher: !!val('requireLauncher')?.checked,

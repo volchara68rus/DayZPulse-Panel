@@ -93,6 +93,7 @@ public static class LauncherService
             name = profile.Name,
             map = profile.Map,
             description = launcher.Description,
+            cover = launcher.Cover,
             color = string.IsNullOrWhiteSpace(profile.Color) ? "#3fb950" : profile.Color,
 
             connect = host,
@@ -207,6 +208,7 @@ public static class LauncherService
             connectPort = launcher.ConnectPort > 0 ? launcher.ConnectPort : profile.Server.Port,
             password = launcher.Password,
             description = launcher.Description,
+            cover = launcher.Cover,
             modsFromServer = launcher.ModsFromServer,
             allowWithoutMods = launcher.AllowWithoutMods,
             requireLauncher = launcher.RequireLauncher,

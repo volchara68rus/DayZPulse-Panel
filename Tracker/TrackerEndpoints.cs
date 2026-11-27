@@ -764,6 +764,7 @@ public static class TrackerEndpoints
                     profile.Launcher.ConnectPort = entry.ConnectPort;
                     profile.Launcher.Password = entry.Password ?? "";
                     profile.Launcher.Description = entry.Description ?? "";
+                    profile.Launcher.Cover = entry.Cover ?? "";
                     profile.Launcher.ModsFromServer = entry.ModsFromServer;
                     profile.Launcher.AllowWithoutMods = entry.AllowWithoutMods;
                     profile.Launcher.RequireLauncher = entry.RequireLauncher;
@@ -2423,7 +2424,7 @@ public static class TrackerEndpoints
     /// <summary>Запись сервера в лаунчере из формы панели.</summary>
     public sealed record LauncherServerEntry(
         string Id, bool Enabled, string? ConnectHost, int ConnectPort, string? Password,
-        string? Description, bool ModsFromServer, bool AllowWithoutMods,
+        string? Description, string? Cover, bool ModsFromServer, bool AllowWithoutMods,
         bool RequireLauncher, int LauncherTicketSeconds);
 }
 
