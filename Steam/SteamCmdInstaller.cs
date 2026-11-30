@@ -163,7 +163,13 @@ public sealed class SteamCmdInstaller : BackgroundService
     /// Запускает загрузку сервера DayZ в папку сервера, не дожидаясь завершения.
     /// Требует установленного SteamCMD и входа в Steam (иначе Steam отклонит загрузку).
     /// </summary>
-    public bool StartServerInstall(string serverDirectory)
+    /// <summary>
+    /// Запускает загрузку/обновление сервера DayZ в папке сервера, не дожидаясь
+    /// завершения. <paramref name="force"/> = true — обновление уже
+    /// установленного сервера (прогон <c>app_update validate</c>), иначе при
+    /// установленном сервере работа не запускается.
+    /// </summary>
+    public bool StartServerInstall(string serverDirectory, bool force = false)
     {
         lock (_gate)
         {
@@ -172,7 +178,7 @@ public sealed class SteamCmdInstaller : BackgroundService
                 return false;
             }
 
-            _runningServer = Task.Run(() => InstallServerCoreAsync(serverDirectory, CancellationToken.None));
+            _runningServer = Task.Run(() => InstallServerCoreAsync(serverDirectory, force, CancellationToken.None));
             return true;
         }
     }
@@ -186,13 +192,13 @@ public sealed class SteamCmdInstaller : BackgroundService
                 return _runningServer;
             }
 
-            _runningServer = InstallServerCoreAsync(serverDirectory, cancellationToken);
+            _runningServer = InstallServerCoreAsync(serverDirectory, force: false, cancellationToken);
             return _runningServer;
         }
     }
 
     /// <summary>Скачивает сервер DayZ (app 223350) под текущим аккаунтом Steam.</summary>
-    private async Task<SteamCommandResult> InstallServerCoreAsync(string serverDirectory, CancellationToken cancellationToken)
+    private async Task<SteamCommandResult> InstallServerCoreAsync(string serverDirectory, bool force, CancellationToken cancellationToken)
     {
         var steamDirectory = AppPaths.SteamCmdDirectory;
 
@@ -210,7 +216,10 @@ public sealed class SteamCmdInstaller : BackgroundService
             return new SteamCommandResult(false, -1, "", "SteamCMD не установлен.");
         }
 
-        if (_steam.IsServerInstalled(serverDirectory))
+        // Уже установлен и обновление не запрошено явно — ничего не делаем.
+        // Для обновления (кнопка «Обновить») прогоняем app_update validate:
+        // SteamCMD скачает только изменившееся.
+        if (!force && _steam.IsServerInstalled(serverDirectory))
         {
             SetStatus(Status with
             {

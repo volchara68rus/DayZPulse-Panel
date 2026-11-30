@@ -1250,6 +1250,21 @@ function applyServerInstallPush(data) {
     updateCardDownload(data);
     updateSettingsServerInstall(data);
     refreshGate(data);
+
+    // Баннер обновления на карточке: показываем прогресс, пока идёт
+    // обновление, и перепроверяем обновления, когда оно завершилось.
+    const wasRunning = serverInstallStateRunning;
+    serverInstallStateRunning = !!data.running;
+
+    for (const card of document.querySelectorAll('.srv-card')) {
+        applyServerUpdate(card, card.dataset.serverId);
+    }
+
+    // Только на переходе «идёт → закончилось» (а не на каждом подключении
+    // клиента) пересчитываем доступные обновления: build мог измениться.
+    if (wasRunning && !data.running && data.stage === 'server') {
+        checkServerUpdates(true);
+    }
 }
 
 /** Обновляет заглушку «сервер не установлен» и разблокирует разделы после загрузки. */
@@ -1472,6 +1487,14 @@ function applyServerUpdate(card, serverId) {
     let box = card.querySelector('.srv-update');
     const available = data && data.anyAvailable;
 
+    // Пока идёт обновление сервера в этой папке — показываем прогресс
+    // вместо кнопки, чтобы было видно, что процесс идёт (а не «завис»).
+    const install = serverInstallStateFor(card.dataset.directory);
+    if (install?.running) {
+        renderUpdateProgress(card, box, install);
+        return;
+    }
+
     if (!available) {
         box?.remove();
         return;
@@ -1509,6 +1532,44 @@ function applyServerUpdate(card, serverId) {
     box.appendChild(button);
 }
 
+/** Состояние установки для папки сервера (по последнему push или null). */
+function serverInstallStateFor(directory) {
+    if (!serverInstallState || !directory) return null;
+
+    const a = (serverInstallState.serverDirectory ?? '').replace(/[\\/]+$/, '').toLowerCase();
+    const b = directory.replace(/[\\/]+$/, '').toLowerCase();
+    return a === b ? serverInstallState : null;
+}
+
+/** Показывает прогресс обновления/загрузки сервера в баннере карточки. */
+function renderUpdateProgress(card, box, data) {
+    const inner = card.querySelector('.inner');
+    const foot = inner?.querySelector('.foot');
+
+    if (!box) {
+        box = document.createElement('div');
+        box.className = 'srv-update';
+        inner?.insertBefore(box, foot ?? null);
+    }
+
+    clearChildren(box);
+    box.classList.add('srv-update-progress');
+
+    const textNode = document.createElement('span');
+    textNode.className = 'srv-update-text';
+    const percent = Math.max(0, Math.min(100, Math.round(data.progress ?? 0)));
+    textNode.textContent = `⬆ ${data.phase || 'Обновление'}: ${percent}%`;
+
+    const rail = document.createElement('div');
+    rail.className = 'srv-update-rail';
+    const fill = document.createElement('i');
+    fill.style.width = percent + '%';
+    rail.appendChild(fill);
+
+    box.appendChild(textNode);
+    box.appendChild(rail);
+}
+
 /** Обновляет сервер DayZ и моды в один клик. */
 async function updateServerItem(serverId, button) {
     const item = server(serverId);
@@ -1525,9 +1586,17 @@ async function updateServerItem(serverId, button) {
         await api(sp('/mods/install'), { method: 'POST', body: {} }).catch(() => {});
 
         // Сервер DayZ: app_update у SteamCMD обновляет и докачивает разницу.
-        await api('/steam/server/install', { method: 'POST', body: { serverId } });
+        const result = await api('/steam/server/install', { method: 'POST', body: { serverId } });
 
-        toast('Обновление началось', `«${item.name}»: сервер и моды обновляются в фоне.`, 'info', 7000);
+        toast('Обновление началось', `«${item.name}»: ${result.message ?? 'сервер и моды обновляются в фоне.'}`,
+            'info', 7000);
+
+        // Сразу показываем «в процессе», не дожидаясь первого push: баннер
+        // переключится на прогресс (его уточнит live-канал).
+        if (button) {
+            button.disabled = true;
+            button.textContent = 'Обновление…';
+        }
     } catch (error) {
         toast('Не удалось обновить', error.message, 'error', 9000);
         if (button) { button.disabled = false; button.textContent = 'Обновить'; }
@@ -1866,6 +1935,9 @@ function applyServerGate() {
 
 /** Последнее событие загрузки сервера DayZ (для заглушки). */
 let serverInstallState = null;
+// Было ли обновление/загрузка в процессе на прошлом сообщении — чтобы
+// отреагировать ровно один раз на завершение.
+let serverInstallStateRunning = false;
 
 /** Обработчики заглушки. */
 $('serverGateDownload')?.addEventListener('click', () => {

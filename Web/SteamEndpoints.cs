@@ -310,13 +310,23 @@ public static class SteamEndpoints
                 });
             }
 
-            if (!installer.StartServerInstall(directory))
+            // Сервер уже стоит — значит это обновление (кнопка «Обновить»),
+            // а не первичная установка: прогоняем app_update validate.
+            var isUpdate = steam.IsServerInstalled(directory);
+
+            if (!installer.StartServerInstall(directory, force: isUpdate))
             {
                 return Results.Conflict(new { error = "Загрузка сервера уже идёт." });
             }
 
-            audit.Write(Actor(ctx), "steam.server.install", $"{profile.Id} · {directory}", null);
-            return Results.Ok(new { ok = true, message = "Загрузка сервера DayZ началась." });
+            audit.Write(Actor(ctx), isUpdate ? "steam.server.update" : "steam.server.install",
+                $"{profile.Id} · {directory}", null);
+            return Results.Ok(new
+            {
+                ok = true,
+                update = isUpdate,
+                message = isUpdate ? "Обновление сервера DayZ началось." : "Загрузка сервера DayZ началась."
+            });
         });
     }
 
