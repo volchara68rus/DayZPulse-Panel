@@ -23,6 +23,12 @@
     <NoWarn>$(NoWarn);CA1416</NoWarn>
     <StartupObject>DayZPulse.Program</StartupObject>
     <RollForward>LatestMajor</RollForward>
+
+    <!-- Проект multi-target (net10.0-windows;net10.0). Сборка Linux-цели идёт
+         и на Linux-раннере CI, где Windows-цель недоступна: без этого restore
+         падает с NETSDK1100 («target Windows on this OS»). На Windows флаг
+         безвреден. -->
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
   </PropertyGroup>
 
   <!-- Windows: оконное приложение с треем и службой Windows. -->
