@@ -14,7 +14,7 @@
 ; ------------------------------------------------------------
 
 #ifndef AppVersion
-  #define AppVersion "2.2.8"
+  #define AppVersion "2.4.6"
 #endif
 
 #define AppName "DayZ Pulse"

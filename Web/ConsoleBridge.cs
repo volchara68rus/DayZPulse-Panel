@@ -91,9 +91,20 @@ public sealed class ConsoleBridge : BackgroundService
             };
 
             // Живая консоль сервера из RCON (пакет SERVERMESSAGE).
+            //
+            // Важно: та же консоль движка уже приходит из stdout процесса и
+            // проходит фильтр шума в ServerSupervisor. RCON только дублирует её
+            // (и добавляет свой префикс времени) — поэтому потоковые строки
+            // движка здесь не показываем повторно. Свои команды и сообщения о
+            // подключении (FromServer = false) показываем.
             var session = _rcon.Session(id);
             Action<RconLine> rcon = line =>
             {
+                if (line.FromServer)
+                {
+                    return;
+                }
+
                 try
                 {
                     _hub.Broadcast(id, new ConsoleLine(0, line.At, "rcon", line.Text));

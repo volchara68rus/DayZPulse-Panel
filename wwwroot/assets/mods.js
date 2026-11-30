@@ -136,6 +136,31 @@ const Mods = (() => {
         }
     }
 
+    /** Удаляет мод DayZPulse из сервера (папка, маркер, ключи, параметры запуска). */
+    async function removePanelMod() {
+        const button = el('panelModRemove');
+        if (button) button.disabled = true;
+
+        try {
+            const result = await App.api(apiPath('/panel-mod/uninstall'), { method: 'POST' });
+            App.toast('Мод удалён', `Убрано: ${(result.removed || []).join(', ') || '—'}.`, 'info', 8000);
+            await loadPanelMod();
+        } catch (error) {
+            App.toast('Не удалось удалить мод', error.message, 'error', 9000);
+        } finally {
+            if (button) button.disabled = false;
+        }
+    }
+
+    /** Спрашивает подтверждение и удаляет мод. */
+    function confirmRemovePanelMod() {
+        UI.confirm(
+            'Удалить мод DayZPulse из сервера? Будут убраны папка @DayZPulse, ключи и параметры запуска. ' +
+            'Разделы «Игроки», «Живая карта», «Чат» и «Античит» перестанут получать данные.',
+            removePanelMod,
+            'Удалить');
+    }
+
     function watchPanelMod() {
         if (panelModTimer) return;
         panelModTimer = setInterval(loadPanelMod, 1500);
@@ -595,6 +620,7 @@ const Mods = (() => {
         el('modsInstall')?.addEventListener('click', installPanelMod);
         el('panelModUpdate')?.addEventListener('click', installPanelMod);
         el('panelModUrlBtn')?.addEventListener('click', openPanelModUrl);
+        el('panelModRemove')?.addEventListener('click', confirmRemovePanelMod);
         el('modsSettingsBtn')?.addEventListener('click', openSettings);
 
         el('modAddX')?.addEventListener('click', () => el('modAddModal')?.classList.remove('open'));

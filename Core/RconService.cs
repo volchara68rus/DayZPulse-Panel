@@ -10,7 +10,15 @@ using DayZPulse.Tracker;
 namespace DayZPulse.Core;
 
 /// <summary>Строка консоли сервера, полученная через RCON (пакет SERVERMESSAGE).</summary>
-public sealed record RconLine(DateTimeOffset At, string Text);
+/// <param name="At">Время получения.</param>
+/// <param name="Text">Текст строки.</param>
+/// <param name="FromServer">
+/// true — строка пришла как поток консоли движка (пакет SERVERMESSAGE). Панель
+/// уже читает ту же консоль из вывода процесса, поэтому такие строки не
+/// дублируются в интерфейсе (см. ConsoleBridge). false — наша команда или
+/// сообщение о подключении к RCON.
+/// </param>
+public sealed record RconLine(DateTimeOffset At, string Text, bool FromServer = false);
 
 /// <summary>Снимок игрока из RCON-команды players (пинг, IP, номер в BattlEye).</summary>
 public sealed record RconPlayerSnapshot(int Number, string Name, string Ip, int Port, int Ping, string Guid);
@@ -122,7 +130,10 @@ public sealed class RconSession : IAsyncDisposable
             var client = new RconClient(_host, _port, _logger);
             client.ServerMessage += text =>
             {
-                var line = new RconLine(DateTimeOffset.Now, text);
+                // Пометка FromServer: это поток консоли движка. Панель уже
+                // читает ту же консоль из stdout процесса — второй раз
+                // показывать не нужно (иначе каждая строка дублируется).
+                var line = new RconLine(DateTimeOffset.Now, text, FromServer: true);
                 Append(line);
             };
 
@@ -220,7 +231,7 @@ public sealed class RconSession : IAsyncDisposable
 /// RCON для всех серверов панели: держит сессии, готовит beserver_x64.cfg
 /// (пароль и порт) и переподключается при необходимости.
 /// </summary>
-public sealed class RconService : BackgroundService
+public sealed class RconService : BackgroundService, IRconBridge
 {
     private readonly ServerRegistry _registry;
     private readonly SettingsStore _settings;
@@ -251,6 +262,53 @@ public sealed class RconService : BackgroundService
     /// <summary>Порт RCON сервера: из настроек или порт игры + 4.</summary>
     public static int PortFor(ServerSettings server) =>
         server.RconPort is > 0 and <= 65535 ? server.RconPort : server.Port + 4;
+
+    /// <summary>
+    /// Отправляет команду серверу из фоновой задачи расписания. Если RCON ещё
+    /// не подключён, пытается подключиться (сервер может быть только что
+    /// запущен). Возвращает false, когда отправить не удалось.
+    /// </summary>
+    async Task<bool> IRconBridge.TrySendAsync(string serverId, string command, CancellationToken cancellationToken)
+    {
+        var runtime = _registry.Get(serverId);
+        if (runtime is null || string.IsNullOrWhiteSpace(command))
+        {
+            return false;
+        }
+
+        var session = Session(serverId);
+
+        try
+        {
+            if (!session.IsConnected)
+            {
+                var server = runtime.ServerSettings;
+                await session.ConnectAsync("127.0.0.1", PortFor(server),
+                    server.RconPassword, cancellationToken);
+            }
+
+            if (!session.IsConnected)
+            {
+                return false;
+            }
+
+            await session.SendAsync(command, cancellationToken);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "[{Server}] Не удалось отправить RCON-команду из расписания.", runtime.Name);
+            return false;
+        }
+    }
+
+    /// <summary>Связан ли мод DayZPulse с сервером (сообщение можно слать без RCON).</summary>
+    bool IRconBridge.IsModConnected(string serverId)
+    {
+        var runtime = _registry.Get(serverId);
+        return runtime is not null &&
+               runtime.Tracker.IsConnected(runtime.Profile.Tracker.StaleSeconds);
+    }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {

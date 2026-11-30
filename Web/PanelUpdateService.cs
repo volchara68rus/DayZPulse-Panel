@@ -53,8 +53,19 @@ public sealed record PanelInstallResult(bool Success, string? Version, string? E
 public sealed class PanelUpdateService
 {
     private const string DefaultBaseUrl = "https://dayzpulse.ru";
-    private const string ManifestName = "panel-files.json";
-    private const string ZipName = "dayzpulse-panel.zip";
+
+    // Обновление различается по платформам: Windows-сборка и Linux-сборка —
+    // это разные файлы (DayZPulse.exe/.dll против DayZPulse + рантайм). Раньше
+    // манифест был один, и Linux-панель по ошибке тянула Windows-файлы.
+    private static string ManifestName =>
+        Platform.PlatformInfo.IsWindows ? "panel-files.json" : "panel-files-linux.json";
+
+    private static string ZipName =>
+        Platform.PlatformInfo.IsWindows ? "dayzpulse-panel.zip" : "dayzpulse-panel-linux.zip";
+
+    /// <summary>Каталог файлов обновления на сайте (свой для платформы).</summary>
+    private static string PanelDirectory =>
+        Platform.PlatformInfo.IsWindows ? "panel" : "panel-linux";
 
     /// <summary>
     /// Порог, после которого выгоднее скачать сжатый архив, а не отдельные
@@ -413,7 +424,7 @@ public sealed class PanelUpdateService
                         ?? throw new InvalidOperationException("Некорректный путь в манифесте: " + file.Path);
                     Directory.CreateDirectory(Path.GetDirectoryName(target)!);
 
-                    var url = $"{BaseUrl}/download/panel/{file.Path.Replace('\\', '/')}?v={file.Sha256}";
+                    var url = $"{BaseUrl}/download/{PanelDirectory}/{file.Path.Replace('\\', '/')}?v={file.Sha256}";
                     using (var response = await Http.GetAsync(url, ct))
                     {
                         response.EnsureSuccessStatusCode();
@@ -616,13 +627,19 @@ public sealed class PanelUpdateService
     /// </summary>
     private static void ScheduleApplyAndRestart(string[] files)
     {
+        if (!Platform.PlatformInfo.IsWindows)
+        {
+            ScheduleApplyAndRestartLinux(files);
+            return;
+        }
+
         var script = BuildApplyScript(
             files,
             StagingDirectory,
             InstallDirectory,
             AppPaths.BaseDirectory,
             Environment.ProcessId,
-            Service.WindowsServiceManager.IsWindowsServiceHost());
+            DayZPulse.Service.ServiceHost.IsServiceHost());
 
         var path = Path.Combine(Path.GetTempPath(), $"dayzpulse-apply-{Guid.NewGuid():n}.cmd");
         File.WriteAllText(path, script, new System.Text.UTF8Encoding(false));
@@ -637,6 +654,98 @@ public sealed class PanelUpdateService
         };
 
         System.Diagnostics.Process.Start(psi);
+    }
+
+    /// <summary>
+    /// Помощник обновления для Linux: ждёт выхода процесса панели, копирует
+    /// изменившиеся файлы из staging в каталог установки и перезапускает службу
+    /// systemd (если она есть) либо запускает панель заново напрямую.
+    /// </summary>
+    private static void ScheduleApplyAndRestartLinux(string[] files)
+    {
+        var script = BuildApplyScriptLinux(
+            files,
+            StagingDirectory,
+            InstallDirectory,
+            AppPaths.BaseDirectory,
+            Environment.ProcessId,
+            DayZPulse.Service.ServiceHost.Name);
+
+        var path = Path.Combine(Path.GetTempPath(), $"dayzpulse-apply-{Guid.NewGuid():n}.sh");
+        File.WriteAllText(path, script, new System.Text.UTF8Encoding(false));
+
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "chmod",
+                ArgumentList = { "+x", path },
+                UseShellExecute = false,
+                CreateNoWindow = true
+            })?.WaitForExit(3000);
+        }
+        catch
+        {
+            // chmod недоступен — запустим через sh.
+        }
+
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = "/bin/sh",
+            ArgumentList = { path },
+            UseShellExecute = false,
+            CreateNoWindow = true
+        });
+    }
+
+    /// <summary>
+    /// Собирает текст помощника обновления для Linux. Вынесено отдельно и без
+    /// побочных эффектов, чтобы можно было проверить сборку тестом.
+    /// </summary>
+    internal static string BuildApplyScriptLinux(string[] files, string staging, string installDir,
+        string dataDir, int pid, string serviceName)
+    {
+        var target = installDir.TrimEnd('/');
+        staging = staging.TrimEnd('/');
+        dataDir = dataDir.TrimEnd('/');
+
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine("#!/bin/sh");
+        sb.AppendLine("# Дождаться выхода панели, подменить файлы и перезапустить службу.");
+        sb.AppendLine();
+
+        // Ждём завершения процесса по PID (до ~2 минут).
+        sb.AppendLine($"n=0");
+        sb.AppendLine($"while kill -0 {pid} 2>/dev/null; do");
+        sb.AppendLine("  n=$((n+1))");
+        sb.AppendLine("  [ $n -ge 120 ] && break");
+        sb.AppendLine("  sleep 1");
+        sb.AppendLine("done");
+        sb.AppendLine();
+
+        // Копируем только изменившиеся файлы.
+        foreach (var rel in files)
+        {
+            var clean = rel.Replace('\\', '/');
+            sb.AppendLine($"cp -f \"{staging}/{clean}\" \"{target}/{clean}\" 2>/dev/null");
+        }
+
+        sb.AppendLine();
+        sb.AppendLine($"rm -rf \"{staging}\" 2>/dev/null");
+        sb.AppendLine();
+
+        // Перезапуск: если панель работает службой systemd — через systemctl,
+        // иначе запускаем тот же исполняемый файл заново.
+        sb.AppendLine("if command -v systemctl >/dev/null 2>&1 && systemctl list-unit-files | grep -q '^" + serviceName + "\\.service'; then");
+        sb.AppendLine($"  systemctl restart {serviceName}");
+        sb.AppendLine("else");
+        sb.AppendLine($"  nohup \"{target}/DayZPulse\" --service --no-browser --data-dir=\"{dataDir}\" >/dev/null 2>&1 &");
+        sb.AppendLine("fi");
+        sb.AppendLine();
+        sb.AppendLine("# Самоудаление.");
+        sb.AppendLine("rm -- \"$0\"");
+
+        return sb.ToString();
     }
 
     /// <summary>

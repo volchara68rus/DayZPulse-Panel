@@ -3,9 +3,12 @@ using DayZPulse.Bootstrap;
 using DayZPulse.Hosting;
 using DayZPulse.Infrastructure;
 using DayZPulse.Models;
+using DayZPulse.Platform;
 using DayZPulse.Service;
+#if WINDOWS
 using DayZPulse.Tray;
 using Microsoft.Extensions.Hosting.WindowsServices;
+#endif
 
 namespace DayZPulse;
 
@@ -39,11 +42,11 @@ internal static class Program
 
             return options.Command switch
             {
-                "install-service" => RunServiceCommandAsync(() => InstallServiceAsync(options)).GetAwaiter().GetResult(),
-                "uninstall-service" => RunServiceCommandAsync(UninstallServiceAsync).GetAwaiter().GetResult(),
-                "service-status" => RunServiceCommandAsync(ServiceStatusAsync).GetAwaiter().GetResult(),
-                "start-service" => RunServiceCommandAsync(StartServiceAsync).GetAwaiter().GetResult(),
-                "stop-service" => RunServiceCommandAsync(StopServiceAsync).GetAwaiter().GetResult(),
+                "install-service" => RunServiceCommand(() => InstallServiceAsync(options)),
+                "uninstall-service" => RunServiceCommand(UninstallServiceAsync),
+                "service-status" => RunServiceCommand(ServiceStatusAsync),
+                "start-service" => RunServiceCommand(StartServiceAsync),
+                "stop-service" => RunServiceCommand(StopServiceAsync),
                 "open" => OpenPanel(options),
                 "reveal-folder" => RevealFolder(options),
                 _ => RunHost(options)
@@ -58,15 +61,21 @@ internal static class Program
 
     private static int RunHost(CommandLineOptions options)
     {
-        var isWindowsService = options.Service || WindowsServiceHelpers.IsWindowsService();
+        // В Windows панель может работать как служба Windows; в Linux роль
+        // «службы» играет systemd, который запускает тот же процесс с --service.
+        var isService = options.Service;
+#if WINDOWS
+        isService = isService || WindowsServiceHelpers.IsWindowsService();
+#endif
 
-        if (isWindowsService)
+        if (isService)
         {
             return RunAsService(options);
         }
 
         AppPaths.Initialize(options.DataDirectory);
 
+#if WINDOWS
         // Один значок в трее на пользователя. Мьютекс берём до выбора режима:
         // и трей с собственной панелью, и трей-пульт (когда панелью владеет
         // служба) не должны запускаться по второму разу — иначе в трее
@@ -82,11 +91,6 @@ internal static class Program
         // Если панель уже поднята службой или другим экземпляром — работаем как пульт.
         var configuredPort = options.Port ?? ReadConfiguredPort();
         var remote = InstanceProbe.ProbeAsync(configuredPort).GetAwaiter().GetResult();
-
-        // Наличие запущенной службы уже означает, что панелью владеет она.
-        // Не ждём её ответа синхронно: после обновления служба поднимается
-        // несколько секунд, и ожидание подвешивало трей. Пульт сам опросит
-        // панель в фоне и покажет статус, как только она ответит.
         var serviceRunning = InstanceProbe.IsServiceRunning();
 
         if (remote.Available || serviceRunning)
@@ -95,15 +99,21 @@ internal static class Program
         }
 
         return RunAsTrayApplication(options);
+#else
+        // Linux: панель — это просто веб-сервис. Работает в фоне, управляется
+        // браузером; отдельного трея нет.
+        return RunAsService(options);
+#endif
     }
 
     private static int RunAsService(CommandLineOptions options)
     {
         AppPaths.Initialize(options.DataDirectory);
 
-        // В режиме службы консоль пишется в журнал приложения и системный журнал событий.
+        // В режиме службы консоль не нужна: журнал пишется в файл (и системный
+        // журнал событий в Windows).
         var overrides = new RuntimeOverrides(options.Port, null);
-        var app = AppBootstrap.Build(options.ToArray(), isWindowsService: true, consoleSink: null, overrides);
+        var app = AppBootstrap.Build(options.ToArray(), isWindowsService: options.Service, consoleSink: null, overrides);
 
         var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("DayZPulse.Service");
         var settings = app.Services.GetRequiredService<SettingsStore>();
@@ -116,12 +126,14 @@ internal static class Program
         }
 
         var address = settings.Current.Web.Url;
-        logger.LogInformation("DayZPulse запущен как служба Windows. Интерфейс: {Address}", address);
+        logger.LogInformation("DayZPulse запущен как служба ({Platform}). Интерфейс: {Address}",
+            PlatformInfo.Name, address);
 
         app.Run();
         return 0;
     }
 
+#if WINDOWS
     private static int RunAsTrayApplication(CommandLineOptions options)
     {
         var overrides = new RuntimeOverrides(options.Port, options.NoBrowser ? false : null);
@@ -137,6 +149,14 @@ internal static class Program
         using var context = new TrayApplicationContext(app, options);
         return context.RunMessageLoop();
     }
+
+    private static int RunAsRemoteController(CommandLineOptions options, RemoteInstance remote)
+    {
+        using var context = new RemoteControllerContext(options, remote);
+        context.NotifyAttached();
+        return context.RunMessageLoop();
+    }
+#endif
 
     private static int ReadConfiguredPort()
     {
@@ -160,13 +180,6 @@ internal static class Program
         return 8730;
     }
 
-    private static int RunAsRemoteController(CommandLineOptions options, RemoteInstance remote)
-    {
-        using var context = new RemoteControllerContext(options, remote);
-        context.NotifyAttached();
-        return context.RunMessageLoop();
-    }
-
     /// <summary>
     /// Открывает панель в браузере на актуальном адресе. Так делают ярлыки:
     /// порт читается из настроек при каждом запуске, поэтому смена порта не
@@ -181,11 +194,22 @@ internal static class Program
 
         try
         {
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            var psi = new System.Diagnostics.ProcessStartInfo { UseShellExecute = false };
+
+            if (PlatformInfo.IsWindows)
             {
-                FileName = url,
-                UseShellExecute = true
-            });
+                // В Windows надёжнее через оболочку: она знает браузер по умолчанию.
+                psi.FileName = url;
+                psi.UseShellExecute = true;
+            }
+            else
+            {
+                // В Linux — xdg-open.
+                psi.FileName = "xdg-open";
+                psi.ArgumentList.Add(url);
+            }
+
+            System.Diagnostics.Process.Start(psi);
         }
         catch
         {
@@ -196,9 +220,9 @@ internal static class Program
     }
 
     /// <summary>
-    /// Открывает папку в проводнике и выводит её окно на передний план.
-    /// Запускается в сессии пользователя (служба не может показать окно
-    /// в его сессии), поэтому здесь уже можно поднять окно и дать фокус.
+    /// Открывает папку в файловом менеджере. В Windows запускается в сессии
+    /// пользователя (служба не может показать окно в его сессии), в Linux —
+    /// через xdg-open.
     /// </summary>
     private static int RevealFolder(CommandLineOptions options)
     {
@@ -214,7 +238,7 @@ internal static class Program
     private static async Task<int> InstallServiceAsync(CommandLineOptions options)
     {
         using var factory = LoggerFactory.Create(logging => logging.AddSimpleConsole(o => o.SingleLine = true));
-        var manager = new WindowsServiceManager(factory.CreateLogger<WindowsServiceManager>());
+        var manager = CreateServiceManager(factory);
         var arguments = options.ServiceArguments ?? BuildServiceArguments(options);
         WriteConsole(await manager.InstallAsync(arguments, CancellationToken.None));
         return 0;
@@ -239,7 +263,7 @@ internal static class Program
     private static async Task<int> UninstallServiceAsync()
     {
         using var factory = LoggerFactory.Create(logging => logging.AddSimpleConsole(o => o.SingleLine = true));
-        var manager = new WindowsServiceManager(factory.CreateLogger<WindowsServiceManager>());
+        var manager = CreateServiceManager(factory);
         WriteConsole(await manager.UninstallAsync(CancellationToken.None));
         return 0;
     }
@@ -247,19 +271,20 @@ internal static class Program
     private static async Task<int> ServiceStatusAsync()
     {
         using var factory = LoggerFactory.Create(logging => logging.AddSimpleConsole(o => o.SingleLine = true));
-        var manager = new WindowsServiceManager(factory.CreateLogger<WindowsServiceManager>());
+        var manager = CreateServiceManager(factory);
         var status = manager.GetStatus();
         WriteConsole(status.Installed
             ? $"Служба: {status.DisplayName}\nСостояние: {status.State}\nТип запуска: {status.StartMode}\nКоманда: {status.ExecutablePath}"
-            : $"Служба «{WindowsServiceManager.ServiceName}» не установлена.");
-        WriteConsole(manager.IsElevated ? "Права администратора: да" : "Права администратора: нет");
+            : $"Служба «{manager.ServiceName}» не установлена.");
+        WriteConsole(status.IsElevated ? "Права администратора/root: да" : "Права администратора/root: нет");
+        await Task.CompletedTask;
         return 0;
     }
 
     private static async Task<int> StartServiceAsync()
     {
         using var factory = LoggerFactory.Create(logging => logging.AddSimpleConsole(o => o.SingleLine = true));
-        var manager = new WindowsServiceManager(factory.CreateLogger<WindowsServiceManager>());
+        var manager = CreateServiceManager(factory);
         WriteConsole(await manager.StartAsync(CancellationToken.None));
         return 0;
     }
@@ -267,21 +292,23 @@ internal static class Program
     private static async Task<int> StopServiceAsync()
     {
         using var factory = LoggerFactory.Create(logging => logging.AddSimpleConsole(o => o.SingleLine = true));
-        var manager = new WindowsServiceManager(factory.CreateLogger<WindowsServiceManager>());
+        var manager = CreateServiceManager(factory);
         WriteConsole(await manager.StopAsync(CancellationToken.None));
         return 0;
     }
 
-    private static Task<int> RunServiceCommandAsync(Func<Task<int>> action)
+    /// <summary>Создаёт менеджер службы для текущей ОС.</summary>
+    private static IServiceManager CreateServiceManager(ILoggerFactory factory)
     {
-        if (!OperatingSystem.IsWindows())
-        {
-            WriteError(new PlatformNotSupportedException("Управление службой доступно только в Windows."));
-            return Task.FromResult(1);
-        }
-
-        return action();
+#if WINDOWS
+        return new WindowsServiceManager(factory.CreateLogger<WindowsServiceManager>());
+#else
+        return new LinuxServiceManager(factory.CreateLogger<LinuxServiceManager>());
+#endif
     }
+
+    private static int RunServiceCommand(Func<Task<int>> action) =>
+        action().GetAwaiter().GetResult();
 
     // ------------------------------------------------------------- вывод в консоль
 
@@ -307,7 +334,7 @@ internal static class Program
 
     private static void EnsureConsole()
     {
-        if (!OperatingSystem.IsWindows())
+        if (!PlatformInfo.IsWindows)
         {
             return;
         }
@@ -328,6 +355,7 @@ internal static class Program
 
     private static void ShowMessage(string text)
     {
+#if WINDOWS
         try
         {
             System.Windows.Forms.MessageBox.Show(text, "DayZPulse",
@@ -337,21 +365,23 @@ internal static class Program
         {
             // Даже диалог недоступен.
         }
+#endif
     }
 
-    private const string HelpText = """
-        DayZPulse — панель управления игровым сервером с локальным веб-интерфейсом.
+    private static string HelpText => $"""
+        DayZPulse — панель управления игровым сервером с веб-интерфейсом.
 
         Использование:
-          DayZPulse                          запуск в режиме приложения с иконкой в трее (по умолчанию)
+          DayZPulse                          запуск панели
           DayZPulse --console                то же, но с выводом журнала в консоль
-          DayZPulse --service                запуск как служба Windows (используется самой службой)
-          DayZPulse install-service          установить службу Windows (нужны права администратора)
-          DayZPulse uninstall-service        удалить службу Windows
+          DayZPulse --service                работа как системная служба (используется самой службой)
+          DayZPulse install-service          установить службу (нужны права администратора/root)
+          DayZPulse uninstall-service        удалить службу
           DayZPulse start-service            запустить установленную службу
           DayZPulse stop-service             остановить установленную службу
           DayZPulse service-status           показать состояние службы
-          DayZPulse reveal-folder --folder=<путь>   открыть папку в проводнике (в сессии пользователя)
+          DayZPulse open                     открыть панель в браузере
+          DayZPulse reveal-folder --folder=<путь>   открыть папку в файловом менеджере
 
         Параметры:
           --port=<номер>                     переопределить порт веб-интерфейса
@@ -360,6 +390,8 @@ internal static class Program
           --no-browser                       не открывать браузер при старте
           --help, -h, /?                     эта справка
           --version, -v                      версия приложения
+
+        Текущая платформа: {PlatformInfo.Name}
         """;
 }
 

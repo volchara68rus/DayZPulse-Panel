@@ -40,6 +40,7 @@ New-Item -ItemType Directory -Path $appDir -Force | Out-Null
 $publishArgs = @(
     $project,
     '-c', 'Release',
+    '-f', 'net10.0-windows',
     '-r', 'win-x64',
     '--self-contained', 'true',
     '-p:DebugType=None',

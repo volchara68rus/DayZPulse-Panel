@@ -59,6 +59,14 @@ public static class ExplorerLauncher
             isFile = false;
         }
 
+        // В Linux нет сессий и окон, как в Windows: файловый менеджер
+        // открывается обычным запуском xdg-open, если у пользователя есть
+        // графическая сессия.
+        if (!OperatingSystem.IsWindows())
+        {
+            return OpenViaXdg(full, isFile);
+        }
+
         // Из службы (сессия 0) окно пользователю не показать: перезапускаем
         // наш exe в сессии пользователя, и уже он открывает проводник.
         if (!inUserSession && !Environment.UserInteractive)
@@ -69,6 +77,47 @@ public static class ExplorerLauncher
         // Здесь мы уже на рабочем столе пользователя — открываем и выводим окно.
         return ShowExplorer(full, isFile);
     }
+
+    /// <summary>
+    /// Открывает путь в файловом менеджере Linux через <c>xdg-open</c>. Работает,
+    /// только если у процесса есть графическая сессия (обычная раскладка —
+    /// панель поверх SSH, тогда команда недоступна и путь просто копируется).
+    /// </summary>
+    private static Result OpenViaXdg(string full, bool isFile)
+    {
+        try
+        {
+            var target = isFile ? Path.GetDirectoryName(full) ?? full : full;
+
+            var psi = new ProcessStartInfo
+            {
+                FileName = "xdg-open",
+                UseShellExecute = false,
+                RedirectStandardError = true,
+                RedirectStandardOutput = true,
+                CreateNoWindow = true
+            };
+
+            psi.ArgumentList.Add(target);
+
+            using var process = Process.Start(psi);
+            if (process is null)
+            {
+                return new Result(false, ResultHint);
+            }
+
+            // Не ждём завершения: xdg-open может держать родительский процесс.
+            return new Result(true, null);
+        }
+        catch (Exception ex)
+        {
+            return new Result(false, $"{ResultHint} ({ex.Message})");
+        }
+    }
+
+    private const string ResultHint =
+        "Открытие папки через xdg-open недоступно (нет графической сессии или утилиты). " +
+        "Путь скопируйте вручную.";
 
     private static string? NearestExisting(string path)
     {

@@ -1,4 +1,5 @@
 using DayZPulse.Hosting;
+using DayZPulse.Platform;
 using DayZPulse.Service;
 
 namespace DayZPulse.Web;
@@ -9,18 +10,15 @@ public sealed class WebHostLifecycleService : BackgroundService
     private readonly AppLifecycle _lifecycle;
     private readonly IHostApplicationLifetime _lifetime;
     private readonly ILogger<WebHostLifecycleService> _logger;
-    private readonly bool _isWindowsService;
+    private readonly IServiceManager _service;
 
     public WebHostLifecycleService(AppLifecycle lifecycle, IHostApplicationLifetime lifetime,
-        ILogger<WebHostLifecycleService> logger, IHostEnvironment environment)
+        ILogger<WebHostLifecycleService> logger, IServiceManager service)
     {
         _lifecycle = lifecycle;
         _lifetime = lifetime;
         _logger = logger;
-        _isWindowsService = !environment.IsDevelopment() &&
-                            System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(
-                                System.Runtime.InteropServices.OSPlatform.Windows) &&
-                            !Environment.UserInteractive;
+        _service = service;
     }
 
     protected override Task ExecuteAsync(CancellationToken stoppingToken)
@@ -33,10 +31,13 @@ public sealed class WebHostLifecycleService : BackgroundService
 
     private void OnRestartRequested(object? sender, EventArgs e)
     {
-        _logger.LogInformation("Перезапуск приложения. Режим службы: {IsService}", _isWindowsService);
-        if (_isWindowsService)
+        _logger.LogInformation("Перезапуск приложения. Платформа: {Platform}", PlatformInfo.Name);
+
+        // Служба ОС (systemd/SCM) сама поднимет процесс заново; в режиме
+        // приложения это делает SpawnReplacementProcess через трей.
+        if (!Environment.UserInteractive)
         {
-            AppLifecycle.ScheduleServiceRestart(WindowsServiceManager.ServiceName);
+            _service.ScheduleRestart();
         }
 
         // Небольшая задержка, чтобы ответ успел уйти клиенту.

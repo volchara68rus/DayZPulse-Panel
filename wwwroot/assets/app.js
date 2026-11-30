@@ -25,7 +25,7 @@ const TITLES = {
     backups: ['Резервные копии', 'создание и восстановление'],
     schedule: ['Расписание', 'автоматические задачи'],
     launcher: ['Лаунчер', 'конфиг клиентского лаунчера'],
-    service: ['Служба', 'Windows-служба и приложение'],
+    service: ['Служба', 'системная служба и приложение'],
     settings: ['Настройки', 'параметры панели и сервера'],
     security: ['Безопасность', 'владелец, защита и аудит']
 };
@@ -4310,7 +4310,7 @@ $('btnReloadBackupSettings')?.addEventListener('click', loadBackupSettings);
 
 /* ============================================================ расписание */
 
-const JOB_TYPES = { start: 'Запуск', stop: 'Остановка', restart: 'Перезапуск', backup: 'Резервная копия', command: 'Команда' };
+const JOB_TYPES = { start: 'Запуск', stop: 'Остановка', restart: 'Перезапуск', backup: 'Резервная копия', command: 'Команда', message: 'Сообщение игрокам' };
 
 /* ============================================================ лаунчер */
 
@@ -4784,7 +4784,16 @@ async function loadSchedule() {
 }
 
 function updateJobPayloadVisibility() {
-    $('jobPayloadRow').classList.toggle('hidden', $('jobType').value !== 'command');
+    const type = $('jobType').value;
+
+    // Текст (команда или сообщение) — для command и message.
+    const needsPayload = type === 'command' || type === 'message';
+    $('jobPayloadRow').classList.toggle('hidden', !needsPayload);
+    setText('jobPayloadLabel', type === 'message' ? 'Текст сообщения' : 'Команда');
+    $('jobPayload').placeholder = type === 'message' ? 'Внимание: перезапуск через 5 минут' : '#shutdown';
+
+    // Блокировка входа — только у перезапуска.
+    $('jobLockRow').classList.toggle('hidden', type !== 'restart');
 }
 
 $('jobType').addEventListener('change', updateJobPayloadVisibility);
@@ -4798,6 +4807,7 @@ function openJobModal(job) {
     $('jobTime').value = job?.time ?? '04:00';
     $('jobInterval').value = job?.intervalMinutes ?? 360;
     $('jobPayload').value = job?.payload ?? '';
+    $('jobLockLead').value = job?.lockLeadMinutes ?? 4;
     $('jobEnabled').checked = job?.enabled ?? true;
     updateJobPayloadVisibility();
     $('jobModal').classList.add('open');
@@ -4830,6 +4840,7 @@ $('jobSave').addEventListener('click', async () => {
         time: $('jobTime').value.trim(),
         intervalMinutes: Number($('jobInterval').value),
         payload: $('jobPayload').value,
+        lockLeadMinutes: Number($('jobLockLead').value),
         enabled: $('jobEnabled').checked
     };
 
@@ -4888,7 +4899,7 @@ function factTile(key, value, mono, opts = {}) {
     return cell;
 }
 
-/** Открывает путь в проводнике Windows (через панель, работает и в режиме службы). */
+/** Открывает путь в файловом менеджере (через панель, работает и в режиме службы). */
 async function openInExplorer(path, button) {
     if (button) button.disabled = true;
     try {
@@ -4953,7 +4964,9 @@ async function loadService() {
 
         setText('serviceHelp', status.isElevated
             ? 'Права администратора есть — установка и удаление службы доступны.'
-            : 'Для установки и удаления службы запустите приложение от имени администратора.');
+            : (status.isWindows
+                ? 'Для установки и удаления службы запустите приложение от имени администратора.'
+                : 'Для установки и удаления службы нужны права root (sudo dayzpulse install-service).'));
 
         $('btnInstallService').disabled = !status.isElevated;
         $('btnUninstallService').disabled = !status.isElevated;
@@ -5363,10 +5376,10 @@ $('panelUpdateAutoCheck')?.addEventListener('change', async (event) => {
 });
 
 $('btnInstallService').addEventListener('click', () => {
-    askConfirm('Установить DayZPulse как службу Windows с автозапуском?', () => serviceAction('install', 'Установка службы'), 'Установить');
+    askConfirm('Установить DayZPulse как системную службу с автозапуском?', () => serviceAction('install', 'Установка службы'), 'Установить');
 });
 $('btnUninstallService').addEventListener('click', () => {
-    askConfirm('Удалить службу Windows DayZPulse?', () => serviceAction('uninstall', 'Удаление службы'), 'Удалить');
+    askConfirm('Удалить системную службу DayZPulse?', () => serviceAction('uninstall', 'Удаление службы'), 'Удалить');
 });
 $('btnStartService').addEventListener('click', () => serviceAction('start', 'Запуск службы'));
 $('btnStopService').addEventListener('click', () => serviceAction('stop', 'Остановка службы'));
@@ -6020,7 +6033,7 @@ async function runInit() {
     checkServerUpdates();
     setInterval(checkServerUpdates, 30 * 60 * 1000);
     setInterval(() => {
-        if (currentView === 'chat') Players.loadChat();
+        if (currentView === 'chat') Players.loadChat({ auto: true });
         if (currentView === 'anticheat') Players.loadViolations();
         if (currentView === 'anticheat') Players.loadEvents();
         if (currentView === 'logs') Players.loadCommands();

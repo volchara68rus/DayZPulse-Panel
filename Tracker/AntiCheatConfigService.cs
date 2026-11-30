@@ -146,7 +146,7 @@ public static class AntiCheatConfigService
     };
 
     private static string PathFor(ServerProfile profile) =>
-        Path.Combine(ModConfigWriter.ProfilesRoot(profile), @"DayZPulseAntiCheat\config.json");
+        Path.Combine(ModConfigWriter.ProfilesRoot(profile), "DayZPulseAntiCheat", "config.json");
 
     /// <summary>Установлен ли аддон античита на сервере.</summary>
     public static bool IsInstalled(ServerProfile profile)

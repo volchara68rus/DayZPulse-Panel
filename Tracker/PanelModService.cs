@@ -172,7 +172,7 @@ public sealed class PanelModService
             Phase = "Распаковка";
 
             var extract = Path.Combine(tmp, "extract");
-            ZipFile.ExtractToDirectory(zipPath, extract, overwriteFiles: true);
+            ExtractZipNormalized(zipPath, extract, ct);
 
             Percent = 80;
             Phase = "Раскладка по серверу";
@@ -288,8 +288,127 @@ public sealed class PanelModService
         }
     }
 
+    /// <summary>
+    /// Распаковывает zip, приводя разделители путей к текущей ОС. Архивы,
+    /// собранные на Windows, могут хранить имена с обратными слэшами
+    /// (<c>@DayZPulse\Addons\file.pbo</c>). Windows понимает такой разделитель
+    /// прямо в имени, а Linux — нет: получился бы один файл с «мусорным» именем
+    /// и без папки мода. Поэтому имена нормализуем вручную.
+    /// </summary>
+    private static void ExtractZipNormalized(string zipPath, string target, CancellationToken ct)
+    {
+        Directory.CreateDirectory(target);
+        var root = Path.GetFullPath(target);
+
+        using var archive = ZipFile.OpenRead(zipPath);
+
+        foreach (var entry in archive.Entries)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            // Каталог (имя заканчивается разделителем).
+            if (string.IsNullOrEmpty(entry.Name))
+            {
+                continue;
+            }
+
+            var relative = entry.FullName.Replace('\\', '/').TrimStart('/');
+
+            // Защита от выхода за пределы каталога («zip slip»).
+            var destination = Path.GetFullPath(Path.Combine(root, relative));
+            if (!destination.StartsWith(root, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+
+            using var source = entry.Open();
+            using var output = File.Create(destination);
+            source.CopyTo(output);
+        }
+    }
+
     private static string MarkerPath(ServerProfile profile) =>
         Path.Combine(ServerPaths.WorkingDirectory(profile.Server), "dayzpulse-mod.json");
+
+    /// <summary>
+    /// Удаляет мод из сервера: папку <c>@DayZPulse</c>, маркер версии и ключи
+    /// подписи, которые положил наш мод. Файлы самого сервера и чужие моды не
+    /// трогаем. Возвращает список того, что было удалено.
+    /// </summary>
+    public IReadOnlyList<string> Uninstall(ServerProfile profile)
+    {
+        var removed = new List<string>();
+        var target = ServerPaths.WorkingDirectory(profile.Server);
+
+        // Папка мода.
+        foreach (var folder in ModFolders)
+        {
+            var path = Path.Combine(target, folder);
+            if (Directory.Exists(path))
+            {
+                try
+                {
+                    Directory.Delete(path, recursive: true);
+                    removed.Add(folder);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "[{Server}] Не удалось удалить папку мода {Folder}.", profile.Name, folder);
+                }
+            }
+        }
+
+        // Прежние сборки — на случай, если остались.
+        foreach (var legacy in LegacyFolders)
+        {
+            var path = Path.Combine(target, legacy);
+            if (Directory.Exists(path))
+            {
+                try
+                {
+                    Directory.Delete(path, recursive: true);
+                    removed.Add(legacy);
+                }
+                catch { /* занят */ }
+            }
+        }
+
+        // Маркер версии.
+        try
+        {
+            var marker = MarkerPath(profile);
+            if (File.Exists(marker))
+            {
+                File.Delete(marker);
+                removed.Add("dayzpulse-mod.json");
+            }
+        }
+        catch { /* не критично */ }
+
+        // Ключи подписи нашего мода (bikey кладёт наш же установщик).
+        var keys = Path.Combine(target, "keys");
+        if (Directory.Exists(keys))
+        {
+            foreach (var name in new[] { "dayzpulse.bikey", "DayZPulse.bikey" })
+            {
+                var key = Path.Combine(keys, name);
+                try
+                {
+                    if (File.Exists(key))
+                    {
+                        File.Delete(key);
+                        removed.Add("keys/" + name);
+                    }
+                }
+                catch { /* занят */ }
+            }
+        }
+
+        _logger.LogInformation("[{Server}] Мод DayZPulse удалён ({Count} элементов).", profile.Name, removed.Count);
+        return removed;
+    }
 
     private static void WriteMarker(ServerProfile profile, string version)
     {

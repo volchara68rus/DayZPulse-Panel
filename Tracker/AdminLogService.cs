@@ -265,7 +265,7 @@ public sealed partial class AdminLogService
         var chatMatch = ChatPattern().Match(content);
         if (chatMatch.Success)
         {
-            var text = chatMatch.Groups[3].Value.Trim();
+            var text = chatMatch.Groups[4].Value.Trim();
 
             // Служебные сообщения игры в логе не показываем как чат.
             if (text.Length > 0)
@@ -273,8 +273,9 @@ public sealed partial class AdminLogService
                 chat.Add(new ChatEvent
                 {
                     At = at,
-                    PlayerName = chatMatch.Groups[1].Value,
-                    PlayerId = chatMatch.Groups[2].Value,
+                    PlayerName = chatMatch.Groups[2].Value,
+                    PlayerId = chatMatch.Groups[3].Value,
+                    Channel = chatMatch.Groups[1].Value,
                     Text = text
                 });
             }
@@ -313,9 +314,10 @@ public sealed partial class AdminLogService
         RegexOptions.IgnoreCase)]
     private static partial Regex DeathPattern();
 
-    // Чат из админ-лога: Chat("Имя"(id=GUID)): текст.
-    // Канал бывает разных видов: Chat/Global/Direct/Group/Vehicle/Transceiver.
-    [GeneratedRegex(@"^(?:Chat|Global|Direct|Group|Vehicle|Radio|Transceiver|Command)\s*\(\s*""([^""]*)""\s*\(id=([^\s)]*)[^)]*\)\s*\)\s*:\s*(.+)$",
+    // Чат из админ-лога: Chat("Имя"(id=GUID)): текст. Группа 1 — канал
+    // (Chat/Global/Direct/Group/Vehicle/Radio/Transceiver/Command), 2 — имя,
+    // 3 — id, 4 — текст.
+    [GeneratedRegex(@"^(Chat|Global|Direct|Group|Vehicle|Radio|Transceiver|Command)\s*\(\s*""([^""]*)""\s*\(id=([^\s)]*)[^)]*\)\s*\)\s*:\s*(.+)$",
         RegexOptions.IgnoreCase)]
     private static partial Regex ChatPattern();
 

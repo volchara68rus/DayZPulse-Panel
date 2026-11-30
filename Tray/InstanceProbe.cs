@@ -69,7 +69,7 @@ public static class InstanceProbe
     {
         try
         {
-            using var service = new ServiceController(WindowsServiceManager.ServiceName);
+            using var service = new ServiceController(ServiceHost.Name);
             service.Refresh();
             return service.Status is ServiceControllerStatus.Running or ServiceControllerStatus.StartPending;
         }

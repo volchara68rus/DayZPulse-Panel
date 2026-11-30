@@ -93,6 +93,12 @@ public sealed class AppLifecycle
     /// </summary>
     public static void ScheduleServiceRestart(string serviceName)
     {
+        if (!DayZPulse.Platform.PlatformInfo.IsWindows)
+        {
+            ScheduleSystemdRestart(serviceName);
+            return;
+        }
+
         try
         {
             // ~2 минуты ожидания (2 попытки в секунду), затем сдаёмся.
@@ -137,6 +143,57 @@ public sealed class AppLifecycle
             };
 
             System.Diagnostics.Process.Start(psi);
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Не удалось запланировать перезапуск службы: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Перезапуск службы в Linux. <c>systemctl restart</c> вызовется не сразу
+    /// (панель ещё держит порт), а отдельным процессом через небольшую паузу:
+    /// скрипт переживает остановку панели и поднимает её заново.
+    /// </summary>
+    public static void ScheduleSystemdRestart(string serviceName)
+    {
+        try
+        {
+            var script = string.Join("\n",
+            [
+                "#!/bin/sh",
+                "# Дождаться выхода панели и перезапустить юнит systemd.",
+                "sleep 2",
+                $"systemctl restart {serviceName}",
+                "rm -- \"$0\""
+            ]);
+
+            var path = Path.Combine(Path.GetTempPath(), $"dayzpulse-restart-{Guid.NewGuid():n}.sh");
+            File.WriteAllText(path, script, new System.Text.UTF8Encoding(false));
+
+            // Даём скрипту право на запуск.
+            try
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = "chmod",
+                    ArgumentList = { "+x", path },
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                })?.WaitForExit(3000);
+            }
+            catch
+            {
+                // chmod недоступен — пробуем запустить через sh напрямую.
+            }
+
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "/bin/sh",
+                ArgumentList = { path },
+                UseShellExecute = false,
+                CreateNoWindow = true
+            });
         }
         catch (Exception ex)
         {

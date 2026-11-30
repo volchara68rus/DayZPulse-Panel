@@ -1,21 +1,20 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
-    <TargetFramework>net10.0-windows</TargetFramework>
-    <OutputType>WinExe</OutputType>
+    <!-- Две цели: Windows (панель + трей + служба) и Linux (headless-панель
+         как systemd-служба). Код общий; платформенные места — под #if WINDOWS. -->
+    <TargetFrameworks>net10.0-windows;net10.0</TargetFrameworks>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
-    <UseWindowsForms>true</UseWindowsForms>
     <RootNamespace>DayZPulse</RootNamespace>
     <AssemblyName>DayZPulse</AssemblyName>
     <Product>DayZPulse</Product>
     <Company>DayZPulse</Company>
-    <Description>РџР°РЅРµР»СЊ СѓРїСЂР°РІР»РµРЅРёСЏ РёРіСЂРѕРІС‹Рј СЃРµСЂРІРµСЂРѕРј СЃ Р»РѕРєР°Р»СЊРЅС‹Рј РІРµР±-РёРЅС‚РµСЂС„РµР№СЃРѕРј</Description>
-    <Version>2.2.8</Version>
-    <FileVersion>2.2.8.0</FileVersion>
-    <AssemblyVersion>2.2.8.0</AssemblyVersion>
-    <ApplicationIcon>installer\app.ico</ApplicationIcon>
+    <Description>Панель управления игровым сервером с локальным веб-интерфейсом</Description>
+    <Version>2.4.6</Version>
+    <FileVersion>2.4.6.0</FileVersion>
+    <AssemblyVersion>2.4.6.0</AssemblyVersion>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <InvariantGlobalization>false</InvariantGlobalization>
     <EnableDefaultContentItems>true</EnableDefaultContentItems>
@@ -23,15 +22,32 @@
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
     <NoWarn>$(NoWarn);CA1416</NoWarn>
     <StartupObject>DayZPulse.Program</StartupObject>
+    <RollForward>LatestMajor</RollForward>
+  </PropertyGroup>
+
+  <!-- Windows: оконное приложение с треем и службой Windows. -->
+  <PropertyGroup Condition="$(TargetFramework.Contains('-windows'))">
+    <OutputType>WinExe</OutputType>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationIcon>installer\app.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <!-- Linux: обычное консольное приложение (панель = systemd-служба). -->
+  <PropertyGroup Condition="!$(TargetFramework.Contains('-windows'))">
+    <OutputType>Exe</OutputType>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.0" />
+  </ItemGroup>
+
+  <!-- Служба Windows и системный журнал событий — только под Windows. -->
+  <ItemGroup Condition="$(TargetFramework.Contains('-windows'))">
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.0" />
   </ItemGroup>
 
   <ItemGroup>
-    <!-- РРЅСЃС‚СЂСѓРјРµРЅС‚С‹ СЃР±РѕСЂРєРё РјРѕРґР° (pboobf) Рё Р°СЂС‚РµС„Р°РєС‚С‹ РЅРµ РІС…РѕРґСЏС‚ РІ РїР°РЅРµР»СЊ. -->
+    <!-- Инструмент сборки мода приходит с исходниками; не компилируем его в панель. -->
     <Compile Remove="tools\**\*.cs" />
     <Content Remove="tools\**\*" />
     <None Remove="tools\**\*" />
@@ -40,13 +56,24 @@
     <None Remove="dist\**\*" />
     <Compile Remove="installer\**\*" />
     <Content Remove="installer\**\*" />
-    <!-- РСЃС…РѕРґРЅРёРєРё РјРѕРґР° Рё РµРіРѕ РїСЂРёРјРµСЂС‹ РЅРµ РІС…РѕРґСЏС‚ РІ РїСѓР±Р»РёРєР°С†РёСЋ РїР°РЅРµР»Рё. -->
+    <!-- Исходники мода — отдельный репозиторий. -->
     <Content Remove="mod\**\*" />
     <None Remove="mod\**\*" />
   </ItemGroup>
 
+  <!-- Трей и служба Windows существуют только в Windows-сборке. -->
+  <ItemGroup Condition="!$(TargetFramework.Contains('-windows'))">
+    <Compile Remove="Tray\**\*.cs" />
+    <Compile Remove="Service\WindowsServiceManager.cs" />
+  </ItemGroup>
+
+  <!-- Служба systemd — только в Linux-сборке. -->
+  <ItemGroup Condition="$(TargetFramework.Contains('-windows'))">
+    <Compile Remove="Service\LinuxServiceManager.cs" />
+  </ItemGroup>
+
   <ItemGroup>
-    <!-- Р’РµР±-РёРЅС‚РµСЂС„РµР№СЃ РґРѕР»Р¶РµРЅ Р»РµР¶Р°С‚СЊ СЂСЏРґРѕРј СЃ РёСЃРїРѕР»РЅСЏРµРјС‹Рј С„Р°Р№Р»РѕРј. -->
+    <!-- Статика панели копируется рядом с приложением. -->
     <Content Update="wwwroot\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 

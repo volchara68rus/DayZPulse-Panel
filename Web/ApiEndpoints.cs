@@ -2,6 +2,7 @@ using DayZPulse.Core;
 using DayZPulse.Hosting;
 using DayZPulse.Infrastructure;
 using DayZPulse.Models;
+using DayZPulse.Platform;
 using DayZPulse.Security;
 using DayZPulse.Service;
 using DayZPulse.Steam;
@@ -370,9 +371,24 @@ public static class ApiEndpoints
 
         // ---------------------------------------------------------------- служба
 
-        api.MapGet("/service/status", (WindowsServiceManager manager) => Results.Ok(manager.GetStatus()));
+        api.MapGet("/service/status", (IServiceManager manager) =>
+        {
+            var status = manager.GetStatus();
+            return Results.Ok(new
+            {
+                platform = PlatformInfo.Name,
+                isWindows = PlatformInfo.IsWindows,
+                installed = status.Installed,
+                name = status.Name,
+                displayName = status.DisplayName,
+                state = status.State,
+                startMode = status.StartMode,
+                executablePath = status.ExecutablePath,
+                isElevated = status.IsElevated
+            });
+        });
 
-        api.MapPost("/service/install", async (ServiceActionRequest? request, WindowsServiceManager manager,
+        api.MapPost("/service/install", async (ServiceActionRequest? request, IServiceManager manager,
             AuditLog audit, HttpContext ctx) =>
         {
             var message = await manager.InstallAsync(request?.Arguments, ctx.RequestAborted);
@@ -380,21 +396,21 @@ public static class ApiEndpoints
             return Results.Ok(new { message, status = manager.GetStatus() });
         });
 
-        api.MapPost("/service/uninstall", async (WindowsServiceManager manager, AuditLog audit, HttpContext ctx) =>
+        api.MapPost("/service/uninstall", async (IServiceManager manager, AuditLog audit, HttpContext ctx) =>
         {
             var message = await manager.UninstallAsync(ctx.RequestAborted);
             audit.Write(Actor(ctx), "service.uninstall", message, null);
             return Results.Ok(new { message, status = manager.GetStatus() });
         });
 
-        api.MapPost("/service/start", async (WindowsServiceManager manager, AuditLog audit, HttpContext ctx) =>
+        api.MapPost("/service/start", async (IServiceManager manager, AuditLog audit, HttpContext ctx) =>
         {
             var message = await manager.StartAsync(ctx.RequestAborted);
             audit.Write(Actor(ctx), "service.start", message, null);
             return Results.Ok(new { message, status = manager.GetStatus() });
         });
 
-        api.MapPost("/service/stop", async (WindowsServiceManager manager, AuditLog audit, HttpContext ctx) =>
+        api.MapPost("/service/stop", async (IServiceManager manager, AuditLog audit, HttpContext ctx) =>
         {
             var message = await manager.StopAsync(ctx.RequestAborted);
             audit.Write(Actor(ctx), "service.stop", message, null);
@@ -460,7 +476,7 @@ public static class ApiEndpoints
         {
             try
             {
-                return Results.Ok(new { enabled = Tray.AutostartManager.IsEnabled() });
+                return Results.Ok(new { enabled = SystemIntegration.AutostartManager.IsEnabled() });
             }
             catch (Exception ex)
             {
@@ -472,9 +488,9 @@ public static class ApiEndpoints
         {
             try
             {
-                Tray.AutostartManager.Set(request.Enabled);
+                SystemIntegration.AutostartManager.Set(request.Enabled);
                 audit.Write(Actor(ctx), "system.autostart", request.Enabled ? "включён" : "отключён", null);
-                return Results.Ok(new { enabled = Tray.AutostartManager.IsEnabled() });
+                return Results.Ok(new { enabled = SystemIntegration.AutostartManager.IsEnabled() });
             }
             catch (Exception ex)
             {

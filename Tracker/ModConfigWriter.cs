@@ -11,8 +11,8 @@ public sealed record ModConfigInfo(string Path, bool Exists, string? Error);
 /// </summary>
 public static class ModConfigWriter
 {
-    private const string RelativePath = @"DayZPulseCore\config.json";
-    private const string AntiCheatRelativePath = @"DayZPulseAntiCheat\config.json";
+    private const string RelativePath = "DayZPulseCore/config.json";
+    private const string AntiCheatRelativePath = "DayZPulseAntiCheat/config.json";
 
     /// <summary>Каталог profiles сервера.</summary>
     public static string ProfilesRoot(ServerProfile profile)

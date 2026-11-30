@@ -526,8 +526,16 @@ public sealed class AuthSettings
 
 public sealed class ServerSettings
 {
-    /// <summary>Базовая папка сервера DayZ. Меняется в веб-интерфейсе.</summary>
-    public const string DefaultBaseDirectory = @"C:\DayZServer";
+    /// <summary>
+    /// Базовая папка сервера DayZ по умолчанию. Подставляется, только когда
+    /// владелец не указал свой путь. В Windows — <c>C:\DayZServer</c>,
+    /// в Linux — <c>~/dayz_server</c>.
+    /// </summary>
+    public static string DefaultBaseDirectory =>
+        Platform.PlatformInfo.IsWindows
+            ? @"C:\DayZServer"
+            : Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "dayz_server");
 
     /// <summary>Путь к исполняемому файлу сервера. Пусто = файл ищется в базовой папке.</summary>
     public string ExecutablePath { get; set; } = "";
@@ -545,7 +553,7 @@ public sealed class ServerSettings
     public string WorkingDirectory { get; set; } = "";
 
     /// <summary>Имя исполняемого файла в базовой папке, если путь не задан явно.</summary>
-    public string ExecutableName { get; set; } = "DayZServer_x64.exe";
+    public string ExecutableName { get; set; } = Platform.PlatformInfo.DefaultServerExecutable;
 
     /// <summary>Аргументы запуска. Поддерживаются токены {exe} {workingDir} {port} {config} {profiles} {mods}.</summary>
     public string Arguments { get; set; } = "-config={config} -port={port} -profiles={profiles} -dologs -adminlog -netlog -freezecheck";
@@ -671,7 +679,7 @@ public sealed class ScheduledJob
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("n");
     public string Name { get; set; } = "";
-    /// <summary>start | stop | restart | backup | command</summary>
+    /// <summary>start | stop | restart | backup | command | message</summary>
     public string Type { get; set; } = "backup";
     public bool Enabled { get; set; }
     /// <summary>daily | interval</summary>
@@ -679,7 +687,13 @@ public sealed class ScheduledJob
     /// <summary>Время запуска в формате HH:mm (для режима daily).</summary>
     public string Time { get; set; } = "04:00";
     public int IntervalMinutes { get; set; } = 360;
-    /// <summary>Доп. данные: текст команды для типа command.</summary>
+    /// <summary>Доп. данные: текст команды (command) или сообщение (message).</summary>
     public string Payload { get; set; } = "";
+
+    /// <summary>
+    /// За сколько минут до планового перезапуска заблокировать вход новым
+    /// игрокам (#lock). 0 — не блокировать. Работает только для типа restart.
+    /// </summary>
+    public int LockLeadMinutes { get; set; } = 4;
     public DateTimeOffset? LastRun { get; set; }
 }

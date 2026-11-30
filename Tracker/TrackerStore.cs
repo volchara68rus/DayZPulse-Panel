@@ -18,7 +18,13 @@ public sealed class TrackerStore
     /// <summary>Снимки инвентаря игроков (JSON от мода), ключ — id игрока.</summary>
     private readonly Dictionary<string, PlayerInventory> _inventory = new(StringComparer.OrdinalIgnoreCase);
     private readonly Queue<KillEvent> _kills = new();
+
+    /// <summary>Отпечатки загруженных смертей — отсечение повторов при перечитывании лога.</summary>
+    private readonly HashSet<string> _killKeys = new(StringComparer.Ordinal);
     private readonly Queue<ChatEvent> _chat = new();
+
+    /// <summary>Сообщения чата, ещё не записанные в базу (очередь на сброс).</summary>
+    private readonly Queue<ChatEvent> _pendingChat = new();
     private readonly Queue<Violation> _violations = new();
 
     private TrackedServerState? _server;
@@ -193,11 +199,23 @@ public sealed class TrackerStore
         {
             foreach (var kill in kills)
             {
+                // Дедупликация по содержимому: админ-лог при перезапуске панели
+                // перечитывается с хвоста, и одни и те же смерти попадали в
+                // килфид повторно (в файле .ADM строка смерти одна, а строк
+                // в ленте было столько, сколько раз панель перезапускали).
+                var key = KillKey(kill);
+                if (!_killKeys.Add(key))
+                {
+                    continue;
+                }
+
                 kill.Seq = ++_sequence;
                 _kills.Enqueue(kill);
+
                 while (_kills.Count > MaxKills)
                 {
-                    _kills.Dequeue();
+                    var dropped = _kills.Dequeue();
+                    _killKeys.Remove(KillKey(dropped));
                 }
 
                 ApplyKillToPlayers(kill);
@@ -206,6 +224,14 @@ public sealed class TrackerStore
             _dirty = true;
         }
     }
+
+    /// <summary>Отпечаток события смерти для отсечения повторов.</summary>
+    private static string KillKey(KillEvent kill) =>
+        string.Join('|',
+            kill.At.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture),
+            kill.VictimId, kill.VictimName, kill.KillerId, kill.KillerName,
+            (kill.IsSuicide ? 1 : 0).ToString(), (kill.IsEnvironment ? 1 : 0).ToString(),
+            kill.Weapon);
 
     private void ApplyKillToPlayers(KillEvent kill)
     {
@@ -247,11 +273,33 @@ public sealed class TrackerStore
             {
                 message.Seq = ++_sequence;
                 _chat.Enqueue(message);
+                _pendingChat.Enqueue(message);
                 while (_chat.Count > MaxChat)
                 {
                     _chat.Dequeue();
                 }
             }
+
+            _dirty = true;
+        }
+    }
+
+    /// <summary>
+    /// Забирает накопленные сообщения чата для записи в базу. Возвращает и
+    /// очищает очередь: следующая запись добавит только новые сообщения.
+    /// </summary>
+    public IReadOnlyList<ChatEvent> ConsumePendingChat()
+    {
+        lock (_gate)
+        {
+            if (_pendingChat.Count == 0)
+            {
+                return [];
+            }
+
+            var array = _pendingChat.ToArray();
+            _pendingChat.Clear();
+            return array;
         }
     }
 
@@ -393,23 +441,55 @@ public sealed class TrackerStore
                 .Where(p => (from is null || p.At >= from) && (to is null || p.At <= to))
                 .ToArray();
 
-            if (filtered.Length <= maxPoints)
-            {
-                return filtered;
-            }
-
-            // Прореживание с сохранением формы.
-            var step = (double)filtered.Length / maxPoints;
-            var result = new List<TrackPoint>(maxPoints);
-            for (var i = 0; i < maxPoints; i++)
-            {
-                result.Add(filtered[(int)(i * step)]);
-            }
-
-            result[^1] = filtered[^1];
-            return result;
+            return Thin(filtered, maxPoints);
         }
     }
+
+    /// <summary>
+    /// Точки трека без прореживания за период. Нужны для определения разрывов
+    /// (смерть → возрождение): если проредить до анализа, точка гибели или
+    /// спавна может потеряться и линия «перепрыгнет» через карту.
+    /// </summary>
+    public IReadOnlyList<TrackPoint> RawTrack(string id, DateTimeOffset? from, DateTimeOffset? to)
+    {
+        lock (_gate)
+        {
+            if (!_tracks.TryGetValue(id, out var points))
+            {
+                return [];
+            }
+
+            return points
+                .Where(p => (from is null || p.At >= from) && (to is null || p.At <= to))
+                .ToArray();
+        }
+    }
+
+    /// <summary>Прореживание точек с сохранением формы линии.</summary>
+    private static IReadOnlyList<TrackPoint> Thin(TrackPoint[] filtered, int maxPoints)
+    {
+        if (filtered.Length <= maxPoints)
+        {
+            return filtered;
+        }
+
+        var step = (double)filtered.Length / maxPoints;
+        var result = new List<TrackPoint>(maxPoints);
+        for (var i = 0; i < maxPoints; i++)
+        {
+            result.Add(filtered[(int)(i * step)]);
+        }
+
+        result[^1] = filtered[^1];
+        return result;
+    }
+
+    /// <summary>
+    /// Прореживание уже готового списка точек до <paramref name="maxPoints"/>
+    /// (используется при построении сегментов трека на стороне панели).
+    /// </summary>
+    public static IReadOnlyList<TrackPoint> ThinPublic(IReadOnlyList<TrackPoint> points, int maxPoints = 600) =>
+        points is TrackPoint[] array ? Thin(array, maxPoints) : Thin([.. points], maxPoints);
 
     public IReadOnlyList<KillEvent> Kills(int limit = 100) =>
         Snapshot(_kills, limit);
@@ -571,9 +651,11 @@ public sealed class TrackerStore
             }
 
             _kills.Clear();
+            _killKeys.Clear();
             foreach (var kill in state.Kills ?? [])
             {
                 _kills.Enqueue(kill);
+                _killKeys.Add(KillKey(kill));
             }
 
             _violations.Clear();

@@ -3,13 +3,16 @@ using DayZPulse.Hosting;
 using DayZPulse.Infrastructure;
 using DayZPulse.Logging;
 using DayZPulse.Models;
+using DayZPulse.Platform;
 using DayZPulse.Security;
 using DayZPulse.Service;
 using DayZPulse.Steam;
 using DayZPulse.Tracker;
 using DayZPulse.Web;
 using Microsoft.AspNetCore.Http.Json;
+#if WINDOWS
 using Microsoft.Extensions.Logging.EventLog;
+#endif
 namespace DayZPulse;
 
 public static class AppBootstrap
@@ -41,7 +44,14 @@ public static class AppBootstrap
         builder.Services.AddSingleton<AuditLog>();
         builder.Services.AddSingleton<EncodingResolver>();
         builder.Services.AddSingleton<IEncodingResolver>(sp => sp.GetRequiredService<EncodingResolver>());
+
+        // Управление системной службой: в Windows — SCM, в Linux — systemd.
+#if WINDOWS
         builder.Services.AddSingleton<WindowsServiceManager>();
+        builder.Services.AddSingleton<IServiceManager>(sp => sp.GetRequiredService<WindowsServiceManager>());
+#else
+        builder.Services.AddSingleton<IServiceManager, LinuxServiceManager>();
+#endif
         builder.Services.AddSingleton<ConsoleHub>();
         builder.Services.AddSingleton<LiveHub>();
         builder.Services.AddSingleton<LivePublisher>();
@@ -87,7 +97,9 @@ public static class AppBootstrap
         builder.Services.AddHostedService(sp => sp.GetRequiredService<RconService>());
         builder.Services.AddHostedService(sp => sp.GetRequiredService<SteamCmdInstaller>());
 
-        builder.Services.AddWindowsService(options => options.ServiceName = WindowsServiceManager.ServiceName);
+#if WINDOWS
+        builder.Services.AddWindowsService(options => options.ServiceName = ServiceHost.Name);
+#endif
 
         // ------------------------------------------------------------- логи
         var loggingSettings = settings.Current.Logging;
@@ -110,7 +122,9 @@ public static class AppBootstrap
 
         if (isWindowsService)
         {
-            builder.Logging.AddEventLog(new EventLogSettings { SourceName = WindowsServiceManager.ServiceName });
+#if WINDOWS
+            builder.Logging.AddEventLog(new EventLogSettings { SourceName = ServiceHost.Name });
+#endif
         }
 
         if (consoleSink is not null)
@@ -182,6 +196,11 @@ public static class AppBootstrap
         });
 
         var app = builder.Build();
+
+        // Планировщик задач (ScheduleRunner) создаётся вместе с сервером и не
+        // получает RCON через DI. Через мост он шлёт сообщения игрокам и
+        // #lock/#unlock перед плановым перезапуском.
+        RconBridgeHost.Current = app.Services.GetRequiredService<RconService>();
 
         // После установки из установщика overlay в каталоге данных мог остаться
         // от прежней версии (он в приоритете) — иначе панель отдавала бы старые

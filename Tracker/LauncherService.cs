@@ -130,7 +130,7 @@ public static class LauncherService
         try
         {
             var path = Path.Combine(ModConfigWriter.ProfilesRoot(profile),
-                @"DayZPulseCore\launcher_tickets.json");
+                "DayZPulseCore/launcher_tickets.json");
 
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
 

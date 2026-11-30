@@ -65,6 +65,12 @@ public sealed class TrackedWorldObject
 /// <summary>Одна точка трека игрока.</summary>
 public sealed record TrackPoint(DateTimeOffset At, double X, double Z);
 
+/// <summary>
+/// Ключевое событие жизни игрока с координатой: вход, выход, смерть или
+/// возрождение. По ним трек обрывается и ставится метка на карте.
+/// </summary>
+public sealed record LifeEvent(DateTimeOffset At, double X, double Z, string Kind);
+
 /// <summary>Событие игрока для карточки: смерть, убийство или чат.</summary>
 public sealed record PlayerEvent(DateTimeOffset At, string Kind, string Text);
 

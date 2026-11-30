@@ -150,7 +150,7 @@ public static class ServerPaths
         }
 
         var name = string.IsNullOrWhiteSpace(options.ExecutableName)
-            ? "DayZServer_x64.exe"
+            ? Platform.PlatformInfo.DefaultServerExecutable
             : options.ExecutableName.Trim();
 
         // Если каталог с exe задан как рабочий, ищем файл в нём.

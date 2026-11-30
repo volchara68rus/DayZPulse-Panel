@@ -80,8 +80,8 @@
       <div class="sysmenu hidden" id="sysMenu" role="menu">
         <button type="button" data-view="launcher" data-tip="Лаунчер" role="menuitem">
           <span class="ic">🚀</span>Лаунчер</button>
-        <button type="button" data-view="service" data-tip="Служба Windows" role="menuitem">
-          <span class="ic">⚑</span>Служба Windows<span class="menu-dot hidden" id="sysMenuUpdateBadge">обновление</span></button>
+        <button type="button" data-view="service" data-tip="Служба" role="menuitem">
+          <span class="ic">⚑</span>Служба<span class="menu-dot hidden" id="sysMenuUpdateBadge">обновление</span></button>
         <button type="button" data-view="settings" data-tip="Настройки" role="menuitem">
           <span class="ic">☰</span>Настройки</button>
         <button type="button" data-view="security" data-tip="Безопасность" role="menuitem">
@@ -695,6 +695,7 @@
             <div class="row">
               <button class="btn primary sm" id="panelModUpdate" type="button">Проверить и обновить</button>
               <button class="btn sm" id="modsOpenConfig" type="button">Настроить связь</button>
+              <button class="btn danger sm" id="panelModRemove" type="button">Удалить мод</button>
             </div>
             <div class="help" id="panelModStatus" style="margin-top:10px">—</div>
           </div>
@@ -929,9 +930,17 @@
     <section class="view" id="view-chat">
       <div class="card">
         <h2><span class="ic">✉</span>Внутриигровой чат</h2>
-        <div class="row between" style="margin-bottom:10px">
-          <span class="muted" style="font-size:12.5px">Чтение — из админ-лога сервера (файлы .ADM), отправка — через RCON (say -1).</span>
+        <div class="row between" style="margin-bottom:10px;flex-wrap:wrap;gap:8px">
+          <span class="muted" style="font-size:12.5px">История читается из админ-лога сервера (файлы .ADM), отправка — через RCON (say -1).</span>
           <span class="muted mono" id="chatState">—</span>
+        </div>
+        <div class="row" style="margin-bottom:10px;flex-wrap:wrap;gap:8px">
+          <input type="text" id="chatSearch" class="grow" placeholder="Поиск по тексту или нику" maxlength="100"
+                 autocomplete="off" style="min-width:180px">
+          <input type="text" id="chatPlayerFilter" placeholder="Только игрок (ник или id)"
+                 maxlength="80" autocomplete="off" style="min-width:180px">
+          <button class="btn ghost sm" id="chatOlder" type="button">Показать старее</button>
+          <button class="btn ghost sm" id="chatRefresh" type="button">Обновить</button>
         </div>
         <pre class="console chat-log" id="chatLog" aria-live="polite"></pre>
         <div class="row" style="margin-top:12px">
@@ -990,32 +999,21 @@
         </table>
       </div>
 
-      <!-- События игроков: вход/выход, предметы, постройки, киллы. -->
+      <!-- События игроков: список из базы, клик открывает карточку с событиями. -->
       <div class="card">
         <div class="qc-head">
           <h2><span class="ic">📋</span>События игроков</h2>
-          <select id="eventFilter" style="width:auto;margin-left:auto">
-            <option value="">все события</option>
-            <option value="kill">убийства</option>
-            <option value="session_in">входы</option>
-            <option value="session_out">выходы</option>
-            <option value="item_into_hands">предметы в руки</option>
-            <option value="item_attach">экипировка</option>
-            <option value="item_cargo_in">в контейнеры</option>
-            <option value="build">постройки</option>
-            <option value="dismantle">разбор</option>
-            <option value="chat">чат</option>
-          </select>
+          <span class="muted" id="acEventsCount" style="font-size:12.5px;margin-left:auto">—</span>
           <button class="btn ghost sm" id="eventsRefresh" type="button">Обновить</button>
         </div>
         <div class="help" style="margin-bottom:10px">
-          События приходят от мода <span class="mono">@DayZPulse</span> через файл журнала
-          и хранятся в локальной базе. Предметы пишутся выборочно (оружие, медицина,
-          инструменты, экипировка) — настраивается в config.json мода.
+          Игроки из базы: сверху — кто сейчас в сети. Нажмите на строку, чтобы открыть
+          карточку с событиями, треком и заметкой.
         </div>
         <table class="table">
-          <thead><tr><th>Время</th><th>Игрок</th><th>Событие</th></tr></thead>
-          <tbody id="eventRows"></tbody>
+          <thead><tr><th>Статус</th><th>Игрок</th><th>SteamID64</th><th>Последний вход</th>
+            <th>Сессий</th><th>Наиграно</th><th>У/С</th><th class="actions"></th></tr></thead>
+          <tbody id="acPlayerRows"></tbody>
         </table>
       </div>
     </section>
@@ -1294,7 +1292,7 @@
       <div class="dash-mid">
         <div class="card" style="--nh:rgba(63,185,80,.20);--nh2:#3fb950">
           <div class="qc-head">
-            <h2><span class="ic">⚑</span>Служба Windows</h2>
+            <h2><span class="ic">⚑</span>Служба</h2>
             <button class="btn ghost sm" id="btnReloadService" type="button">Обновить</button>
           </div>
           <div class="pm-facts" id="serviceInfo"></div>
@@ -1386,7 +1384,7 @@
           <div style="display:flex;flex-direction:column;gap:10px;margin:16px 0">
             <label class="check"><input type="checkbox" id="setAllowRemote"> Разрешить доступ из локальной сети</label>
             <label class="check"><input type="checkbox" id="setOpenBrowser"> Открывать браузер при старте панели</label>
-            <label class="check"><input type="checkbox" id="setAutostart"> Автозапуск панели при входе в Windows</label>
+            <label class="check"><input type="checkbox" id="setAutostart"> Автозапуск панели при входе в систему</label>
           </div>
           <div class="help" style="margin-bottom:12px">
             Доступ из локальной сети открывает панель на этом компьютере по адресу в сети.
@@ -1721,6 +1719,7 @@
             <option value="restart">Перезапуск сервера</option>
             <option value="stop">Остановка сервера</option>
             <option value="start">Запуск сервера</option>
+            <option value="message">Сообщение игрокам</option>
             <option value="command">Команда серверу</option>
           </select>
         </div>
@@ -1740,8 +1739,17 @@
           <input type="number" id="jobInterval" min="1" value="360">
         </div>
         <div class="field wide hidden" id="jobPayloadRow">
-          <label for="jobPayload">Команда</label>
+          <label for="jobPayload" id="jobPayloadLabel">Команда</label>
           <input type="text" id="jobPayload" maxlength="500" placeholder="#shutdown">
+        </div>
+        <div class="field wide hidden" id="jobLockRow">
+          <label for="jobLockLead">Блокировать вход новых игроков за N минут до перезапуска</label>
+          <input type="number" id="jobLockLead" min="0" max="60" value="4">
+          <div class="help">
+            За указанное время панель предупредит игроков в чате и отправит
+            <span class="mono">#lock</span> — новые подключения закрываются до перезапуска.
+            0 — не блокировать.
+          </div>
         </div>
       </div>
       <label class="check" style="margin-top:6px"><input type="checkbox" id="jobEnabled"> Включена</label>

@@ -152,6 +152,21 @@ public sealed class TrackerDatabase
             CREATE INDEX IF NOT EXISTS ix_events_player ON events(player_id, at);
             CREATE INDEX IF NOT EXISTS ix_events_type ON events(type, at);
 
+            -- История чата: читается из админ-лога (.ADM) и из панели.
+            -- Уникальный индекс отсекает повторную запись одних и тех же
+            -- строк при перечитывании ADM после перезапуска панели.
+            CREATE TABLE IF NOT EXISTS chat (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                at          TEXT NOT NULL,
+                player_id   TEXT NOT NULL DEFAULT '',
+                player_name TEXT NOT NULL DEFAULT '',
+                channel     TEXT NOT NULL DEFAULT '',
+                text        TEXT NOT NULL DEFAULT ''
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS ix_chat_unique ON chat(at, player_id, channel, text);
+            CREATE INDEX IF NOT EXISTS ix_chat_at ON chat(at);
+            CREATE INDEX IF NOT EXISTS ix_chat_player ON chat(player_id, at);
+
             -- Данные от клиентского лаунчера: кто, когда, моды, система, проверки.
             CREATE TABLE IF NOT EXISTS launcher_reports (
                 seq          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -589,6 +604,11 @@ public sealed class TrackerDatabase
             }
         }
 
+        // Убираем повторы, накопившиеся до появления дедупликации: одну и ту
+        // же смерть админ-лог отдавал заново после каждого перезапуска панели
+        // (смещение чтения хранилось только в памяти).
+        kills = DedupeKills(kills);
+
         var violations = new List<Violation>();
         using (var command = connection.CreateCommand())
         {
@@ -778,6 +798,55 @@ public sealed class TrackerDatabase
         return result;
     }
 
+    /// <summary>
+    /// Ключевые события жизни игрока с координатами (вход/выход/смерть/
+    /// возрождение), по возрастанию времени. Используются для разрыва трека.
+    /// </summary>
+    public IReadOnlyList<LifeEvent> LoadLifeEvents(string playerId, DateTimeOffset from, DateTimeOffset to)
+    {
+        if (!File.Exists(_path))
+        {
+            return [];
+        }
+
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT at, type, x, z
+            FROM events
+            WHERE player_id = $pid
+              AND type IN ('session_in', 'session_out', 'kill', 'suicide', 'env_death', 'respawn')
+            ORDER BY seq;
+            """;
+        command.Parameters.AddWithValue("$pid", playerId);
+
+        var result = new List<LifeEvent>();
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            var at = ParseTime(reader.GetString(0));
+            if (at < from || at > to)
+            {
+                continue;
+            }
+
+            var type = reader.GetString(1);
+            var x = reader.GetDouble(2);
+            var z = reader.GetDouble(3);
+
+            // Смерть из киллфида — любой из трёх типов.
+            var kind = type switch
+            {
+                "kill" or "suicide" or "env_death" => "death",
+                _ => type
+            };
+
+            result.Add(new LifeEvent(at, x, z, kind));
+        }
+
+        return result;
+    }
+
     /// <summary>Удаляет старые события (за пределами срока хранения).</summary>
     public void PruneEvents(int retentionDays)
     {
@@ -786,6 +855,131 @@ public sealed class TrackerDatabase
             using var connection = Open();
             using var command = connection.CreateCommand();
             command.CommandText = "DELETE FROM events WHERE at < $cutoff;";
+            command.Parameters.AddWithValue("$cutoff",
+                FormatTime(DateTimeOffset.UtcNow.AddDays(-Math.Clamp(retentionDays, 1, 365))));
+            command.ExecuteNonQuery();
+        }
+        catch
+        {
+            // Чистка не критична.
+        }
+    }
+
+    // ------------------------------------------------------------- чат
+
+    /// <summary>
+    /// Добавляет сообщения чата в историю. Повторы (та же секунда, игрок,
+    /// канал и текст) отсекаются уникальным индексом — так перечитывание
+    /// админ-лога после перезапуска панели не плодит дубли.
+    /// </summary>
+    public int AddChat(IReadOnlyList<ChatEvent> messages)
+    {
+        if (messages.Count == 0)
+        {
+            return 0;
+        }
+
+        using var connection = Open();
+        using var tx = connection.BeginTransaction();
+
+        using var command = connection.CreateCommand();
+        command.Transaction = tx;
+        command.CommandText = """
+            INSERT OR IGNORE INTO chat (at, player_id, player_name, channel, text)
+            VALUES ($at, $pid, $pn, $channel, $text);
+            """;
+
+        var at = command.Parameters.Add("$at", SqliteType.Text);
+        var pid = command.Parameters.Add("$pid", SqliteType.Text);
+        var pn = command.Parameters.Add("$pn", SqliteType.Text);
+        var channel = command.Parameters.Add("$channel", SqliteType.Text);
+        var text = command.Parameters.Add("$text", SqliteType.Text);
+
+        var added = 0;
+
+        foreach (var message in messages)
+        {
+            at.Value = FormatTime(message.At);
+            pid.Value = message.PlayerId ?? "";
+            pn.Value = message.PlayerName ?? "";
+            channel.Value = message.Channel ?? "";
+            text.Value = message.Text ?? "";
+            added += command.ExecuteNonQuery();
+        }
+
+        tx.Commit();
+        return added;
+    }
+
+    /// <summary>
+    /// История чата (новые сверху). <paramref name="beforeId"/> — курсор для
+    /// листания вверх: отдаём сообщения с id меньше указанного.
+    /// </summary>
+    public IReadOnlyList<ChatEvent> LoadChat(int limit, long? beforeId, string? playerId, string? search)
+    {
+        if (!File.Exists(_path))
+        {
+            return [];
+        }
+
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+
+        var where = new List<string>();
+        if (beforeId is > 0)
+        {
+            where.Add("id < $before");
+            command.Parameters.AddWithValue("$before", beforeId.Value);
+        }
+
+        if (!string.IsNullOrWhiteSpace(playerId))
+        {
+            where.Add("(player_id = $pid OR player_name = $pname)");
+            command.Parameters.AddWithValue("$pid", playerId);
+            command.Parameters.AddWithValue("$pname", playerId);
+        }
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            where.Add("(text LIKE $search OR player_name LIKE $search)");
+            command.Parameters.AddWithValue("$search", "%" + search.Trim() + "%");
+        }
+
+        var clause = where.Count > 0 ? "WHERE " + string.Join(" AND ", where) : "";
+
+        command.CommandText = $"""
+            SELECT id, at, player_id, player_name, channel, text
+            FROM chat {clause}
+            ORDER BY id DESC LIMIT $limit;
+            """;
+        command.Parameters.AddWithValue("$limit", Math.Clamp(limit, 1, 1000));
+
+        var result = new List<ChatEvent>();
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            result.Add(new ChatEvent
+            {
+                Seq = reader.GetInt64(0),
+                At = ParseTime(reader.GetString(1)),
+                PlayerId = reader.GetString(2),
+                PlayerName = reader.GetString(3),
+                Channel = reader.GetString(4),
+                Text = reader.GetString(5)
+            });
+        }
+
+        return result;
+    }
+
+    /// <summary>Удаляет старый чат (за пределами срока хранения).</summary>
+    public void PruneChat(int retentionDays)
+    {
+        try
+        {
+            using var connection = Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "DELETE FROM chat WHERE at < $cutoff;";
             command.Parameters.AddWithValue("$cutoff",
                 FormatTime(DateTimeOffset.UtcNow.AddDays(-Math.Clamp(retentionDays, 1, 365))));
             command.ExecuteNonQuery();
@@ -960,6 +1154,32 @@ public sealed class TrackerDatabase
         command.CommandText = "SELECT value FROM meta WHERE key = $k;";
         command.Parameters.AddWithValue("$k", key);
         return command.ExecuteScalar() as string;
+    }
+
+    /// <summary>
+    /// Убирает повторяющиеся смерти. Одну и ту же смерть админ-лог отдавал
+    /// заново после каждого перезапуска панели (смещение чтения хранилось
+    /// только в памяти), и в килфиде копились одинаковые строки.
+    /// </summary>
+    private static List<KillEvent> DedupeKills(List<KillEvent> kills)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var result = new List<KillEvent>(kills.Count);
+
+        foreach (var kill in kills)
+        {
+            var key = string.Join('|',
+                kill.At.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture),
+                kill.VictimId, kill.VictimName, kill.KillerId, kill.KillerName,
+                kill.IsSuicide ? 1 : 0, kill.IsEnvironment ? 1 : 0, kill.Weapon);
+
+            if (seen.Add(key))
+            {
+                result.Add(kill);
+            }
+        }
+
+        return result;
     }
 
     private static string FormatTime(DateTimeOffset value) =>

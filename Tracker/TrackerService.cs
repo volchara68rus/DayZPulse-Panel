@@ -305,6 +305,7 @@ public sealed class TrackerService : BackgroundService
                     if (pruneDue)
                     {
                         database.PruneEvents(runtime.Profile.Tracker.RetentionDays);
+                        database.PruneChat(runtime.Profile.Tracker.RetentionDays);
                     }
                 }
                 catch (Exception ex)
@@ -382,6 +383,27 @@ public sealed class TrackerService : BackgroundService
             {
                 SaveState(runtime);
             }
+
+            // Сообщения чата пишем в историю (таблица chat), чтобы их можно
+            // было листать; в памяти держится лишь последняя сотня.
+            FlushChat(runtime);
+        }
+    }
+
+    /// <summary>Сбрасывает новые сообщения чата в базу истории.</summary>
+    private void FlushChat(ServerRuntime runtime)
+    {
+        try
+        {
+            var messages = runtime.Tracker.ConsumePendingChat();
+            if (messages.Count > 0)
+            {
+                Database(runtime).AddChat(messages);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "[{Server}] Не удалось сохранить историю чата.", runtime.Name);
         }
     }
 

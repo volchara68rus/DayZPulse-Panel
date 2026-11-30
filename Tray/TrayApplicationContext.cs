@@ -3,6 +3,7 @@ using DayZPulse.Core;
 using DayZPulse.Hosting;
 using DayZPulse.Infrastructure;
 using DayZPulse.Service;
+using DayZPulse.SystemIntegration;
 using Microsoft.AspNetCore.Builder;
 
 namespace DayZPulse.Tray;
@@ -320,7 +321,6 @@ internal sealed class TrayApplicationContext : ApplicationContext
             var summary = status.Installed
                 ? $"Служба: {status.DisplayName}\nСостояние: {status.State}\nТип запуска: {status.StartMode}"
                 : "Служба DayZPulse не установлена.";
-
             if (!manager.IsElevated)
             {
                 summary += "\n\nУправление службой требует прав администратора.";

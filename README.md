@@ -1,13 +1,14 @@
 # DayZPulse
 
-Панель управления серверами DayZ для Windows: локальный веб-интерфейс,
-служба Windows и значок в трее. Работает с собственным модом **DayZPulse Mod**
+Панель управления серверами DayZ с локальным веб-интерфейсом. Работает под
+**Windows** (служба + трей) и **Linux** (служба systemd). Управляет серверами
+через собственный мод **DayZPulse Mod**
 ([DayZPulse-Mod](https://github.com/volchara68rus/DayZPulse-Mod)), который
 отдаёт данные об игроках и принимает команды.
 
 > Мод вынесен в отдельный репозиторий — здесь только панель.
-> Готовые сборки: **Releases** (установщик `DayZPulseSetup-*.exe`) и
-> артефакты workflow «Сборка панели».
+> Готовые сборки: **Releases** (установщик `DayZPulseSetup-*.exe` для Windows,
+> `dayzpulse-linux-*.tar.gz` для Linux) и артефакты workflow «Сборка панели».
 
 ## Возможности
 
@@ -38,9 +39,11 @@
 резервные копии данных сервера с восстановлением, расписание задач
 (бэкап, рестарт, команда), просмотр журнала аудита.
 
-**Windows-служба.** Панель работает как служба (автозапуск при загрузке,
-без входа в систему) или как приложение с иконкой в трее. Если панель уже
-поднята службой, трей работает пультом к ней.
+**Windows-служба и Linux-служба.** В Windows панель работает как служба
+(автозапуск при загрузке, без входа в систему) или как приложение с иконкой
+в трее (если панель уже поднята службой — трей работает пультом к ней).
+В Linux панель работает как служба **systemd** (`dayzpulse.service`) и
+управляется целиком через браузер.
 
 ## Безопасность
 
@@ -60,9 +63,12 @@
 
 ## Требования
 
-- Windows 10/11 или Windows Server
-- **.NET 10 Runtime** (для сборки — .NET 10 SDK)
-- Сервер DayZ Standalone (`DayZServer_x64.exe`)
+- **Windows** 10/11 или Windows Server — либо **Linux** (Debian/Ubuntu,
+  Fedora, Arch и другие с systemd)
+- **.NET 10 Runtime** (для сборки — .NET 10 SDK; готовые сборки
+  self-contained, рантайм не нужен)
+- Сервер DayZ Standalone: `DayZServer_x64.exe` в Windows, `DayZServer`
+  в Linux (оба ставит SteamCMD)
 - Мод `@DayZPulse` на сервере — для раздела «Игроки»
   ([DayZPulse-Mod](https://github.com/volchara68rus/DayZPulse-Mod))
 
@@ -86,6 +92,14 @@ powershell -ExecutionPolicy Bypass -File installer\build-setup.ps1
 Готовый установщик появится в `dist\DayZPulseSetup-<версия>.exe`.
 Автоматическая сборка — в GitHub Actions (workflow «Сборка панели»).
 
+Пакет для Linux (self-contained `tar.gz` со скриптом установки):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File dist\build-linux.ps1 -Version 2.3.0
+```
+
+Готовый архив — `dist\upload\dayzpulse-linux-x64.tar.gz`.
+
 ## Запуск
 
 ```powershell
@@ -107,6 +121,46 @@ uninstall-service.cmd
 Или вручную: `DayZPulse.exe install-service` / `uninstall-service` /
 `start-service` / `stop-service` / `service-status`.
 
+### Установка в Linux
+
+```bash
+tar -xzf dayzpulse-linux-x64.tar.gz -C /tmp/dzp
+sudo /tmp/dzp/install-linux.sh /tmp/dzp/dayzpulse-linux-x64.tar.gz
+```
+
+Скрипт распакует панель в `/opt/dayzpulse`, создаст юнит
+`/etc/systemd/system/dayzpulse.service`, включит автозапуск и запустит службу.
+Данные по умолчанию — `/var/lib/dayzpulse` (переопределяется переменной
+`DAYZPULSE_HOME`). Управление:
+
+```bash
+systemctl status dayzpulse      # состояние
+journalctl -u dayzpulse -f      # журнал службы
+sudo dayzpulse ...              # команды службы прямо из панели (Служба → …)
+```
+
+Установка/удаление службы из веб-интерфейса в Linux требует прав root
+(панель обычно уже запущена от root службой systemd).
+
+**Системные зависимости.** Установщик ставит их сам, но полезно знать:
+
+- **OpenSSL 1.1/3.x** — требование рантайма .NET. На самых свежих
+  дистрибутивах (например Fedora 45 с OpenSSL 4.0) нужен пакет
+  `openssl3-libs`, иначе панель падает с «No usable version of libssl was found».
+- **32-битные библиотеки** (`glibc.i686` + `libstdc++.i686` на Fedora,
+  `libc6:i386` + `libstdc++6:i386` на Debian) — их требует SteamCMD: он
+  32-битный и без них не запускается.
+
+Панель по умолчанию слушает `127.0.0.1`. Чтобы открыть её с другого
+компьютера: снимите галочку «Разрешить доступ из локальной сети» в настройках
+панели (или задайте `allowRemote` в `settings.json`) и откройте порт в
+межсетевом экране:
+
+```bash
+sudo firewall-cmd --permanent --add-port=8730/tcp && sudo firewall-cmd --reload   # Fedora
+sudo ufw allow 8730/tcp                                                            # Ubuntu
+```
+
 ## Настройка
 
 **1. Папка сервера.** В настройках сервера укажите базовую папку (по умолчанию
@@ -127,16 +181,17 @@ DayZServer_x64.exe -config=serverDZ.cfg -servermod=@DayZPulse
 
 ## Каталоги
 
-| Что | Где |
-|---|---|
-| Настройки панели | `%ProgramData%\DayZPulse\settings.json` |
-| Журналы панели и серверов | `%ProgramData%\DayZPulse\logs` |
-| Резервные копии | `%ProgramData%\DayZPulse\backups\<сервер>` |
-| База данных трекера (игроки) | `<папка сервера>\dayzpulse\tracker.db` |
-| Обновлённая веб-часть | `%ProgramData%\DayZPulse\wwwroot` |
-| SteamCMD и сессия Steam | `<папка сервера>\steamcmd` |
+| Что | Windows | Linux |
+|---|---|---|
+| Каталог панели | `C:\Program Files\DayZPulse` | `/opt/dayzpulse` |
+| Данные панели | `%ProgramData%\DayZPulse` | `/var/lib/dayzpulse` |
+| Настройки панели | `…\dayzpulse\data\settings.json` | `…/dayzpulse/data/settings.json` |
+| Журналы панели | `…\data\logs` | `…/data/logs` |
+| База трекера (игроки) | `<папка сервера>\dayzpulse\tracker.db` | `<папка сервера>/dayzpulse/tracker.db` |
+| Обновлённая веб-часть | `…\data\wwwroot` | `…/data/wwwroot` |
+| SteamCMD и сессия Steam | `<папка сервера>\steamcmd` | `<папка сервера>/steamcmd` |
 
-Каталог можно задать переменной `DAYZPULSE_DATA` или ключом `--data-dir`.
+Каталог данных можно задать переменной `DAYZPULSE_DATA` или ключом `--data-dir`.
 
 ## База данных игроков
 

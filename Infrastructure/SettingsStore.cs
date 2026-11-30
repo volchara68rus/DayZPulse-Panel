@@ -165,6 +165,18 @@ public sealed class SettingsStore
             profile.GrantPresets ??= [];
             profile.Launcher ??= new ServerLauncherSettings();
 
+            // Перенос имени исполняемого файла при смене ОС: в Linux сервер
+            // называется DayZServer, а не DayZServer_x64.exe. Если в настройках
+            // осталось Windows-имя по умолчанию — заменяем на платформенное,
+            // иначе панель не найдёт сервер и покажет «ложный» exe в команде.
+            var defaultExe = Platform.PlatformInfo.DefaultServerExecutable;
+            if (!Platform.PlatformInfo.IsWindows &&
+                (string.IsNullOrWhiteSpace(profile.Server.ExecutableName) ||
+                 profile.Server.ExecutableName.Equals("DayZServer_x64.exe", StringComparison.OrdinalIgnoreCase)))
+            {
+                profile.Server.ExecutableName = defaultExe;
+            }
+
             if (string.IsNullOrWhiteSpace(profile.Tracker.ServerId))
             {
                 profile.Tracker.ServerId = profile.Id;

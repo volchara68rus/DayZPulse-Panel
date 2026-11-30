@@ -60,6 +60,13 @@ public sealed class SteamCmdService
         "https://media.steampowered.com/client/installer/steamcmd.zip"
     ];
 
+    /// <summary>Архив SteamCMD для Linux: tar.gz с 32-/64-битными бинарями.</summary>
+    private static readonly string[] LinuxDownloadUrls =
+    [
+        "https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz",
+        "https://media.steampowered.com/client/installer/steamcmd_linux.tar.gz"
+    ];
+
     private readonly ILogger<SteamCmdService> _logger;
     private readonly StringBuilder _output = new();
     private readonly object _gate = new();
@@ -98,7 +105,8 @@ public sealed class SteamCmdService
         return AppPaths.SteamCmdDirectory;
     }
 
-    public string ExecutablePath(string directory) => Path.Combine(directory, "steamcmd.exe");
+    public string ExecutablePath(string directory) =>
+        Path.Combine(directory, Platform.PlatformInfo.SteamCmdExecutable);
 
     /// <summary>Идентификатор сервера DayZ в Steam (DayZ Dedicated Server, бесплатный).</summary>
     public const string DayZServerAppId = "223350";
@@ -109,8 +117,11 @@ public sealed class SteamCmdService
     /// </summary>
     public const string DayZGameAppId = "221100";
 
-    /// <summary>Имя исполняемого файла сервера DayZ.</summary>
-    public const string DayZServerExecutable = "DayZServer_x64.exe";
+    /// <summary>
+    /// Имя исполняемого файла сервера DayZ. В Windows — <c>DayZServer_x64.exe</c>,
+    /// в Linux — <c>DayZServer</c>. Меняется вместе с ОС.
+    /// </summary>
+    public static string DayZServerExecutable => Platform.PlatformInfo.DefaultServerExecutable;
 
     /// <summary>В папке уже лежит установленный сервер DayZ?</summary>
     public bool IsServerInstalled(string? installDirectory) =>
@@ -119,10 +130,95 @@ public sealed class SteamCmdService
 
     public bool IsInstalled(string directory) => File.Exists(ExecutablePath(directory));
 
-    /// <summary>SteamCMD прогрет: анонимный вход уже проходил, обновления скачаны.</summary>
-    public bool IsWarm(string directory) => File.Exists(Path.Combine(directory, "config", "config.vdf"));
+    /// <summary>
+    /// Готовит окружение запуска SteamCMD. В Linux SteamCMD держит состояние
+    /// в «$HOME/Steam», поэтому HOME направляем в каталог SteamCMD: иначе данные
+    /// уедут в /root (или домашний каталог службы), и панель не увидит прогрев.
+    /// </summary>
+    private static void ConfigureEnvironment(ProcessStartInfo psi, string directory)
+    {
+        if (!Platform.PlatformInfo.IsWindows)
+        {
+            psi.Environment["HOME"] = directory;
+        }
+    }
 
-    private string ConsoleLogPath(string directory) => Path.Combine(directory, "logs", "console_log.txt");
+    /// <summary>
+    /// Корень состояния SteamCMD. В Windows SteamCMD пишет служебные файлы в
+    /// свой каталог. В Linux он всегда создаёт подкаталог <c>Steam</c> внутри
+    /// <c>$HOME</c> — поэтому либо данные уже в самом каталоге SteamCMD (когда
+    /// <c>HOME</c> указывает на него), либо в <c>&lt;каталог&gt;/Steam</c>.
+    /// </summary>
+    public static string StateRoot(string directory)
+    {
+        if (!Platform.PlatformInfo.IsWindows && !File.Exists(Path.Combine(directory, "config", "config.vdf")))
+        {
+            var nested = Path.Combine(directory, "Steam");
+            if (Directory.Exists(nested))
+            {
+                return nested;
+            }
+        }
+
+        return directory;
+    }
+
+    /// <summary>SteamCMD прогрет: анонимный вход уже проходил, обновления скачаны.</summary>
+    public bool IsWarm(string directory) =>
+        File.Exists(Path.Combine(StateRoot(directory), "config", "config.vdf"));
+
+    /// <summary>
+    /// Пути, где SteamCMD может держать служебный лог. В Windows это
+    /// <c>&lt;каталог&gt;\logs</c>. В Linux файлы разъезжаются: <c>console_log</c>
+    /// оказывается в <c>&lt;каталог&gt;/linux32/logs</c>, а <c>connection_log</c> —
+    /// в <c>&lt;каталог&gt;/Steam/logs</c>. Поэтому файл ищем среди кандидатов.
+    /// </summary>
+    private static IEnumerable<string> LogCandidates(string directory, string fileName)
+    {
+        yield return Path.Combine(directory, "logs", fileName);
+        yield return Path.Combine(StateRoot(directory), "logs", fileName);
+        yield return Path.Combine(directory, "Steam", "logs", fileName);
+        yield return Path.Combine(directory, "linux32", "logs", fileName);
+        yield return Path.Combine(directory, "linux64", "logs", fileName);
+    }
+
+    /// <summary>
+    /// Находит актуальный файл лога SteamCMD: среди кандидатов берём самый
+    /// свежий. Если файла пока нет (SteamCMD ещё не запускался) — возвращаем
+    /// первый кандидат как место по умолчанию.
+    /// </summary>
+    private static string ResolveLogPath(string directory, string fileName)
+    {
+        var best = "";
+        var bestAt = DateTime.MinValue;
+
+        foreach (var candidate in LogCandidates(directory, fileName))
+        {
+            try
+            {
+                if (!File.Exists(candidate))
+                {
+                    continue;
+                }
+
+                var at = File.GetLastWriteTimeUtc(candidate);
+                if (best.Length == 0 || at > bestAt)
+                {
+                    best = candidate;
+                    bestAt = at;
+                }
+            }
+            catch
+            {
+                // Каталог недоступен — пропускаем.
+            }
+        }
+
+        return best.Length > 0 ? best : Path.Combine(directory, "logs", fileName);
+    }
+
+    private static string ConsoleLogName => "console_log.txt";
+    private static string ConnectionLogName => "connection_log.txt";
 
     public SteamLoginStatus Status
     {
@@ -166,6 +262,7 @@ public sealed class SteamCmdService
                     StandardOutputEncoding = Encoding.UTF8,
                     StandardErrorEncoding = Encoding.UTF8
                 };
+                ConfigureEnvironment(psi, directory);
 
                 foreach (var argument in new[] { "+logout", "+quit" })
                 {
@@ -318,6 +415,7 @@ public sealed class SteamCmdService
                 StandardOutputEncoding = Encoding.UTF8,
                 StandardErrorEncoding = Encoding.UTF8
             };
+            ConfigureEnvironment(psi, steamCmdDirectory);
 
             // +force_install_dir должен идти до входа в Steam, иначе SteamCMD
             // предупреждает «Please use force_install_dir before logon!».
@@ -344,7 +442,7 @@ public sealed class SteamCmdService
             // Прогресс загрузки SteamCMD пишет в console_log.txt, а не в stdout,
             // поэтому следим за файлом, а вывод лишь вычитываем (иначе канал
             // заполнится и процесс зависнет).
-            var consoleLog = ConsoleLogPath(steamCmdDirectory);
+            var consoleLog = ResolveLogPath(steamCmdDirectory, ConsoleLogName);
             var logOffset = File.Exists(consoleLog) ? new FileInfo(consoleLog).Length : 0;
 
             var drain = Task.Run(async () =>
@@ -452,7 +550,7 @@ public sealed class SteamCmdService
                 return new SteamCommandResult(true, process.ExitCode, log.ToString(), null);
             }
 
-            var error = DetectError(log.ToString()) ?? "Сервер DayZ не установился: папка не содержит DayZServer_x64.exe.";
+            var error = DetectError(log.ToString()) ?? $"Сервер DayZ не установился: папка не содержит {DayZServerExecutable}.";
             Report(0, "Ошибка загрузки сервера");
             return new SteamCommandResult(false, process.ExitCode, log.ToString(), error);
         }
@@ -509,6 +607,7 @@ public sealed class SteamCmdService
                 StandardOutputEncoding = Encoding.UTF8,
                 StandardErrorEncoding = Encoding.UTF8
             };
+            ConfigureEnvironment(psi, steamCmdDirectory);
 
             psi.ArgumentList.Add("+login");
             psi.ArgumentList.Add(username);
@@ -524,7 +623,7 @@ public sealed class SteamCmdService
                 return new SteamCommandResult(false, -1, log.ToString(), "Не удалось запустить SteamCMD.");
             }
 
-            var consoleLog = ConsoleLogPath(steamCmdDirectory);
+            var consoleLog = ResolveLogPath(steamCmdDirectory, ConsoleLogName);
             var logOffset = File.Exists(consoleLog) ? new FileInfo(consoleLog).Length : 0;
 
             var drain = Task.Run(async () =>
@@ -639,8 +738,10 @@ public sealed class SteamCmdService
                 using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(15) };
                 http.DefaultRequestHeaders.UserAgent.ParseAdd("DayZPulse/1.0");
 
+                var urls = Platform.PlatformInfo.IsWindows ? DownloadUrls : LinuxDownloadUrls;
+
                 byte[]? payload = null;
-                foreach (var url in DownloadUrls)
+                foreach (var url in urls)
                 {
                     try
                     {
@@ -661,16 +762,37 @@ public sealed class SteamCmdService
                 }
 
                 Report(60, "Распаковка архива");
-                var zipPath = Path.Combine(directory, "steamcmd.zip");
-                await File.WriteAllBytesAsync(zipPath, payload, cancellationToken);
-                ZipFile.ExtractToDirectory(zipPath, directory, overwriteFiles: true);
-                TryDelete(zipPath);
+
+                if (Platform.PlatformInfo.IsWindows)
+                {
+                    var zipPath = Path.Combine(directory, "steamcmd.zip");
+                    await File.WriteAllBytesAsync(zipPath, payload, cancellationToken);
+                    ZipFile.ExtractToDirectory(zipPath, directory, overwriteFiles: true);
+                    TryDelete(zipPath);
+                }
+                else
+                {
+                    // Linux-архив — tar.gz.
+                    var tarPath = Path.Combine(directory, "steamcmd_linux.tar.gz");
+                    await File.WriteAllBytesAsync(tarPath, payload, cancellationToken);
+                    var extracted = await ExtractTarGzAsync(tarPath, directory, log, cancellationToken);
+                    TryDelete(tarPath);
+
+                    if (!extracted)
+                    {
+                        Report(0, "Ошибка распаковки");
+                        return new SteamCommandResult(false, -1, log.ToString(),
+                            "Не удалось распаковать архив SteamCMD (нужен tar).");
+                    }
+                }
+
                 log.AppendLine($"Распаковано, {payload.Length / 1024} КБ.");
 
                 if (!IsInstalled(directory))
                 {
                     Report(0, "Ошибка распаковки");
-                    return new SteamCommandResult(false, -1, log.ToString(), "После распаковки не найден steamcmd.exe.");
+                    return new SteamCommandResult(false, -1, log.ToString(),
+                        $"После распаковки не найден {Platform.PlatformInfo.SteamCmdExecutable}.");
                 }
             }
             else
@@ -695,6 +817,47 @@ public sealed class SteamCmdService
             _logger.LogError(ex, "Ошибка установки SteamCMD.");
             Report(0, "Ошибка");
             return new SteamCommandResult(false, -1, log.ToString(), ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Распаковывает tar.gz с SteamCMD вызовом системного <c>tar</c>. В .NET нет
+    /// встроенного чтения gzip-архивов tar, а <c>tar</c> есть в любом Linux;
+    /// это надёжнее, чем тянуть лишнюю зависимость.
+    /// </summary>
+    private static async Task<bool> ExtractTarGzAsync(string archive, string directory,
+        StringBuilder log, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = "tar",
+                WorkingDirectory = directory,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            };
+
+            psi.ArgumentList.Add("-xzf");
+            psi.ArgumentList.Add(archive);
+            psi.ArgumentList.Add("-C");
+            psi.ArgumentList.Add(directory);
+
+            using var process = Process.Start(psi);
+            if (process is null)
+            {
+                return false;
+            }
+
+            await process.WaitForExitAsync(cancellationToken);
+            return process.ExitCode == 0;
+        }
+        catch (Exception ex)
+        {
+            log.AppendLine("tar недоступен: " + ex.Message);
+            return false;
         }
     }
 
@@ -765,6 +928,7 @@ public sealed class SteamCmdService
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8
         };
+        ConfigureEnvironment(psi, directory);
 
         foreach (var argument in new[] { "+login", "anonymous", "+quit" })
         {
@@ -983,7 +1147,7 @@ public sealed class SteamCmdService
 
     private async Task<bool> CheckCachedSessionAsync(string directory, string username, CancellationToken cancellationToken)
     {
-        var logPath = ConsoleLogPath(directory);
+        var logPath = ResolveLogPath(directory, ConsoleLogName);
         var offset = File.Exists(logPath) ? new FileInfo(logPath).Length : 0;
 
         var psi = new ProcessStartInfo
@@ -997,6 +1161,7 @@ public sealed class SteamCmdService
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8
         };
+        ConfigureEnvironment(psi, directory);
 
         foreach (var argument in new[] { "+login", username, "+quit" })
         {
@@ -1174,6 +1339,8 @@ public sealed class SteamCmdService
                 StandardErrorEncoding = Encoding.UTF8
             };
 
+            ConfigureEnvironment(psi, directory);
+
             // +quit обязателен: иначе SteamCMD остаётся в интерактивной консоли.
             foreach (var argument in new[] { "+login", username, password, "+quit" })
             {
@@ -1265,14 +1432,15 @@ public sealed class SteamCmdService
     /// </summary>
     private async Task<WatchResult> RunAndWatchAsync(Process process, string directory, int attempt)
     {
-        // Запрос кода и итог входа SteamCMD пишет в console_log,
-        // а ожидание подтверждения и токен сессии — в connection_log.
-        // Поэтому следим за обоими файлами.
-        var logPath = ConsoleLogPath(directory);
-        var logOffset = File.Exists(logPath) ? new FileInfo(logPath).Length : 0;
+        // Запрос кода и итог входа SteamCMD пишет в console_log, а ожидание
+        // подтверждения и токен сессии — в connection_log. На Linux файлы
+        // лежат в разных подкаталогах и создаются не сразу, поэтому следим
+        // за всеми кандидатами и читаем новый текст из каждого.
+        var consoleCandidates = LogCandidates(directory, ConsoleLogName).Distinct().ToArray();
+        var connectionCandidates = LogCandidates(directory, ConnectionLogName).Distinct().ToArray();
 
-        var connectionPath = Path.Combine(directory, "logs", "connection_log.txt");
-        var connectionOffset = File.Exists(connectionPath) ? new FileInfo(connectionPath).Length : 0;
+        var consoleOffsets = consoleCandidates.ToDictionary(p => p, p => CurrentSize(p));
+        var connectionOffsets = connectionCandidates.ToDictionary(p => p, p => CurrentSize(p));
 
         var guardRequested = false;
         var confirmRequested = false;
@@ -1305,23 +1473,28 @@ public sealed class SteamCmdService
             {
                 await Task.Delay(600);
 
-                var tail = ReadLogTail(logPath, ref logOffset);
-                var connectionTail = ReadLogTail(connectionPath, ref connectionOffset);
+                var consoleTail = ReadAllTails(consoleCandidates, consoleOffsets);
+                var connectionTail = ReadAllTails(connectionCandidates, connectionOffsets);
 
-                if (tail.Length == 0 && connectionTail.Length == 0)
+                if (consoleTail.Length == 0 && connectionTail.Length == 0)
                 {
                     continue;
                 }
 
-                if (tail.Length > 0)
+                if (consoleTail.Length > 0)
                 {
-                    Append(tail.TrimEnd());
+                    Append(consoleTail.TrimEnd());
                 }
 
                 if (connectionTail.Length > 0)
                 {
                     Append(connectionTail.TrimEnd());
                 }
+
+                // Запрос кода Steam Guard может прийти и в console_log
+                // («Steam Guard code:»), и в connection_log
+                // («UpdateAuthSessionWithSteamGuardCode…»).
+                var combined = consoleTail + "\n" + connectionTail;
 
                 // Подтверждение через мобильное приложение (без ввода кода).
                 if (!confirmRequested && !guardRequested && LooksLikeConfirmPrompt(connectionTail))
@@ -1340,7 +1513,7 @@ public sealed class SteamCmdService
                 }
 
                 // Ввод кода Steam Guard.
-                if (!guardRequested && LooksLikeGuardPrompt(tail))
+                if (!guardRequested && LooksLikeGuardPrompt(combined))
                 {
                     guardRequested = true;
                     lock (_gate)
@@ -1368,8 +1541,11 @@ public sealed class SteamCmdService
 
         await Task.WhenAll(readOutput, readError, watcher);
 
-        // Читаем оба лога целиком: итог мог появиться в любом из них.
-        var log = Status.Output + ReadWholeFile(logPath) + ReadWholeFile(connectionPath);
+        // Читаем все логи целиком: итог мог появиться в любом из них
+        // (на Linux console_log и connection_log лежат в разных подкаталогах).
+        var log = Status.Output
+            + string.Concat(consoleCandidates.Select(ReadWholeFile))
+            + string.Concat(connectionCandidates.Select(ReadWholeFile));
         var loggedIn = LooksLikeLoggedIn(log);
 
         return new WatchResult(loggedIn, guardRequested, confirmRequested, loggedIn ? null : DetectError(log));
@@ -1392,6 +1568,43 @@ public sealed class SteamCmdService
         {
             return "";
         }
+    }
+
+    /// <summary>Текущий размер файла или 0, если его ещё нет.</summary>
+    private static long CurrentSize(string path)
+    {
+        try
+        {
+            return File.Exists(path) ? new FileInfo(path).Length : 0;
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    /// <summary>
+    /// Дочитывает новые строки из всех файлов-кандидатов и склеивает их.
+    /// Нужно потому, что на Linux SteamCMD раскладывает логи по разным
+    /// подкаталогам, и заранее неизвестно, где появится нужная строка.
+    /// </summary>
+    private static string ReadAllTails(string[] paths, Dictionary<string, long> offsets)
+    {
+        var builder = new System.Text.StringBuilder();
+
+        foreach (var path in paths)
+        {
+            var offset = offsets.TryGetValue(path, out var value) ? value : 0;
+            var tail = ReadLogTail(path, ref offset);
+            offsets[path] = offset;
+
+            if (tail.Length > 0)
+            {
+                builder.Append(tail);
+            }
+        }
+
+        return builder.ToString();
     }
 
     /// <summary>Дочитывает новые строки лога SteamCMD.</summary>
@@ -1594,6 +1807,8 @@ public sealed class SteamCmdService
         text.Contains("Steam Guard", StringComparison.OrdinalIgnoreCase) ||
         text.Contains("Two-factor code", StringComparison.OrdinalIgnoreCase) ||
         text.Contains("Enter the current code", StringComparison.OrdinalIgnoreCase) ||
+        text.Contains("UpdateAuthSessionWithSteamGuardCode", StringComparison.OrdinalIgnoreCase) ||
+        text.Contains("we do not have a code available", StringComparison.OrdinalIgnoreCase) ||
         (text.Contains("Please enter", StringComparison.OrdinalIgnoreCase) &&
          text.Contains("code", StringComparison.OrdinalIgnoreCase));
 

@@ -36,12 +36,24 @@ public sealed class ServerSupervisor
     private CancellationTokenSource? _autoRestartCts;
     private FileStream? _logFile;
 
+    // Чтение вывода сервера из файла (Linux/systemd): панель не держит канал,
+    // поэтому обрыв её соединения сервер не убивает.
+    private CancellationTokenSource? _consoleTailCts;
+    private long _consoleTailOffset;
+
     /// <summary>Замок файла журнала сервера: пишут несколько потоков сразу.</summary>
     private readonly object _logGate = new();
 
     // Процесс найден на диске, а не запущен панелью: вывод и stdin недоступны,
     // но состояние, ресурсы и остановка/перезапуск работают.
     private bool _external;
+
+    // Юнит systemd, которым управляется сервер в Linux. Панель не владеет
+    // процессом — его ведёт systemd, поэтому сервер живёт при перезапуске панели.
+    private readonly SystemdServerUnit? _unit;
+
+    /// <summary>В Linux сервером управляет отдельный юнит systemd (а не панель).</summary>
+    private static bool UseSystemd => Platform.PlatformInfo.IsLinux;
 
     public ServerSupervisor(ILogger<ServerSupervisor> logger, SettingsStore settings,
         IEncodingResolver encodings, ServerProfile profile, ConsoleBuffer buffer)
@@ -51,6 +63,11 @@ public sealed class ServerSupervisor
         _encodings = encodings;
         _profile = profile;
         _buffer = buffer;
+
+        if (UseSystemd)
+        {
+            _unit = new SystemdServerUnit(() => Profile);
+        }
     }
 
     public event EventHandler<ServerOutputEventArgs>? Output;
@@ -83,6 +100,10 @@ public sealed class ServerSupervisor
         {
             _profile = profile;
         }
+
+        // Юнит читает профиль динамически, а файл юнита перезаписывается при
+        // следующем запуске (EnsureInstalledAsync). Работающий сервер правкой
+        // настроек не перезапускаем.
     }
 
     public ServerStatus Status
@@ -124,6 +145,12 @@ public sealed class ServerSupervisor
     {
         get
         {
+            // В Linux состоянием владеет systemd: процесс панель не держит.
+            if (_unit is not null)
+            {
+                return _status.State == ServerState.Running;
+            }
+
             lock (_gate)
             {
                 return IsAlive(_process);
@@ -299,9 +326,17 @@ public sealed class ServerSupervisor
 
             var executable = ResolveExecutable(options);
             var commandLine = BuildArguments(options, executable, workingDirectory);
-            var encoding = _encodings.Resolve(options.ConsoleEncoding);
 
             SetState(ServerState.Starting, "Запуск сервера", null);
+
+            // В Linux сервер поднимает отдельный юнит systemd: панель не владеет
+            // процессом, поэтому сервер переживает её перезапуск и обновление.
+            if (_unit is not null)
+            {
+                return await StartViaSystemdAsync(actor, options, executable, commandLine, cancellationToken);
+            }
+
+            var encoding = _encodings.Resolve(options.ConsoleEncoding);
 
             var psi = new ProcessStartInfo
             {
@@ -425,11 +460,101 @@ public sealed class ServerSupervisor
         }
     }
 
+    /// <summary>
+    /// Запуск сервера отдельным юнитом systemd. Панель пишет юнит по настройкам,
+    /// поднимает службу, фиксирует PID для метрик и заводит чтение её вывода
+    /// из файла (как консоль). Процессом владеет systemd — сервер не зависит
+    /// от того, запущена ли панель.
+    /// </summary>
+    private async Task<ServerStatus> StartViaSystemdAsync(string actor, ServerSettings options,
+        string executable, string commandLine, CancellationToken cancellationToken)
+    {
+        var unit = _unit!;
+
+        lock (_gate)
+        {
+            _intentionalStop = false;
+            _external = false;
+            _lastLaunchCommandLine = $"{Quote(executable)} {commandLine}";
+        }
+
+        if (options.ClearConsoleOnStart)
+        {
+            _buffer.Clear();
+        }
+
+        AddSystemLine($"Запуск (systemd): {Quote(executable)} {commandLine}", ownerOnly: true);
+        AddSystemLine($"Рабочий каталог: {ServerPaths.WorkingDirectory(options)}", ownerOnly: true);
+
+        await unit.EnsureInstalledAsync(cancellationToken);
+        await unit.ResetFailedAsync(cancellationToken);
+
+        // Обнуляем файл консоли, чтобы в интерфейсе не смешивались запуски.
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(unit.LogPath)!);
+            await File.WriteAllTextAsync(unit.LogPath, "", cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "[{Server}] Не удалось очистить файл консоли.", Name);
+        }
+
+        var pid = await unit.StartAsync(cancellationToken);
+
+        // Ждём, пока служба реально станет активной: пользователю важно видеть
+        // работающий сервер, а не промежуточное «запускается».
+        for (var attempt = 0; attempt < 30 && !await unit.IsActiveAsync(cancellationToken); attempt++)
+        {
+            try { await Task.Delay(300, cancellationToken); } catch (OperationCanceledException) { break; }
+        }
+
+        if (!await unit.IsActiveAsync(cancellationToken))
+        {
+            SetState(ServerState.Failed, "Сервер не запустился (systemd).",
+                "Служба сервера не перешла в состояние active.");
+            throw new ServerStartException("Служба сервера не запустилась: проверьте журнал сервера.");
+        }
+
+        pid ??= await unit.MainPidAsync(cancellationToken);
+
+        lock (_gate)
+        {
+            _status = _status with
+            {
+                State = ServerState.Running,
+                ProcessId = pid,
+                StartedAt = DateTimeOffset.Now,
+                StoppedAt = null,
+                ExitCode = null,
+                LastError = null,
+                LastMessage = "Сервер запущен (служба systemd)"
+            };
+        }
+
+        StartConsoleTail();
+        RaiseStateChanged(ServerState.Starting);
+        AddSystemLine(pid is int p ? $"Сервер запущен службой systemd, PID {p}." : "Сервер запущен службой systemd.",
+            ownerOnly: true);
+        _logger.LogInformation("[{Server}] Сервер запущен службой systemd (PID {Pid}) пользователем {Actor}.",
+            Name, pid, actor);
+
+        return Status;
+    }
+
     public async Task<ServerStatus> StopAsync(string actor, CancellationToken cancellationToken)
     {
         await _operations.WaitAsync(cancellationToken);
         try
         {
+            // В Linux сервером владеет systemd: останавливаем службу — она
+            // пришлёт сигнал и, при упорстве процесса, добьёт его.
+            if (_unit is not null)
+            {
+                await StopViaSystemdAsync(actor, cancellationToken);
+                return Status;
+            }
+
             Process? process;
             lock (_gate)
             {
@@ -532,6 +657,46 @@ public sealed class ServerSupervisor
     }
 
     /// <summary>
+    /// Остановка сервера в Linux: гасим службу systemd. Мягкий сигнал даёт
+    /// серверу сохранить мир; если он не завершится за отведённое время,
+    /// systemd добьёт процесс (SIGKILL) — процесс не останется висеть.
+    /// </summary>
+    private async Task StopViaSystemdAsync(string actor, CancellationToken cancellationToken)
+    {
+        var unit = _unit!;
+
+        lock (_gate)
+        {
+            _intentionalStop = true;
+        }
+
+        CancelAutoRestart();
+        StopConsoleTail();
+
+        var wasActive = await unit.IsActiveAsync(cancellationToken);
+        if (!wasActive)
+        {
+            CleanupAfterStop();
+            AddSystemLine("Сервер уже остановлен.");
+            RaiseStateChanged(ServerState.Stopping);
+            return;
+        }
+
+        SetState(ServerState.Stopping, "Остановка сервера", null);
+        await unit.StopAsync(cancellationToken);
+
+        // Ждём, пока служба действительно остановится.
+        for (var attempt = 0; attempt < 40 && await unit.IsActiveAsync(cancellationToken); attempt++)
+        {
+            try { await Task.Delay(250, cancellationToken); } catch (OperationCanceledException) { break; }
+        }
+
+        CleanupAfterStop();
+        _logger.LogInformation("[{Server}] Сервер остановлен службой systemd пользователем {Actor}.", Name, actor);
+        RaiseStateChanged(ServerState.Stopping);
+    }
+
+    /// <summary>
     /// Снимает ссылку на процесс и переводит статус в «остановлен». Идемпотентно;
     /// нужно и при нормальной остановке, и при отмене операции.
     /// </summary>
@@ -622,6 +787,22 @@ public sealed class ServerSupervisor
             return;
         }
 
+        // Строки движка с метриками (#monitor): FPS, память, игроки, зомби,
+        // животные. Панель показывает их на графиках дашборда, а в консоли
+        // они засоряют вывод каждые несколько секунд — не показываем.
+        if (IsEngineMetricOutput(data))
+        {
+            return;
+        }
+
+        // Шум загрузки карты: предупреждения геометрии, физики, сущностей,
+        // таблицы спавна. Это сотни строк на старте сервера — в консоли они
+        // бесполезны и мешают читать команды, чат и события мода.
+        if (IsEngineNoiseOutput(data))
+        {
+            return;
+        }
+
         // Служебные строки Steam/движка содержат SteamID и пути — их не
         // показываем администраторам с ограниченными правами.
         var line = _buffer.Add(stream, data, ownerOnly: IsTechnicalOutput(data));
@@ -640,6 +821,198 @@ public sealed class ServerSupervisor
         }
 
         Output?.Invoke(this, new ServerOutputEventArgs(Id, line));
+    }
+
+    /// <summary>
+    /// Служебные строки метрик движка (аналог <c>#monitor</c>), которые тот
+    /// пишет в консоль по таймеру: «Average server FPS: …», «Used memory: …»,
+    /// «Players: N in total», «Infected: …», «Animals: …». Движок добавляет к
+    /// ним префикс времени, поэтому ищем подстроку, а не начало строки.
+    /// Панель читает эти данные из RPT для графиков, в консоли они лишние.
+    /// </summary>
+    private static bool IsEngineMetricOutput(string text) =>
+        text.Contains("Average server FPS:", StringComparison.OrdinalIgnoreCase) ||
+        text.Contains("Used memory:", StringComparison.OrdinalIgnoreCase) ||
+        (text.Contains("Players:", StringComparison.OrdinalIgnoreCase) &&
+         text.Contains("in total", StringComparison.OrdinalIgnoreCase)) ||
+        (text.Contains("Infected:", StringComparison.OrdinalIgnoreCase) &&
+         text.Contains("alive=", StringComparison.OrdinalIgnoreCase)) ||
+        (text.Contains("Animals:", StringComparison.OrdinalIgnoreCase) &&
+         text.Contains("alive=", StringComparison.OrdinalIgnoreCase));
+
+    // Начало строки шума (после префикса времени): предупреждения и таблицы,
+    // которые движок печатает сотнями строк при загрузке карты.
+    private static readonly string[] NoisePrefixes =
+    [
+        "Warning", "PerfWarning", "Warn:", "Warn ", "!!!", "String ", "Stats ",
+        "Updating base class", "Primary Spawner", "Secondary Spawner", "Localization",
+        "Initializing ", "pcs:", "==== ", "100 %", "Terrain ", "Loading landscape",
+        "Roles assigned", "Reading mission", "Atmosphere ", "Dedicated host",
+        "Server description", "Hostname of server", "DayZ Console", "Config:",
+        "Person  :", "player ", "<LOAD", "<RESPAWN", "charID", "playerID", "dpnid",
+        "uid ", "Saved ", "CHAR_DEBUG", "Vehicle:", "Path graph", "No lifetime",
+        "Identity:", "Ban check timed out"
+    ];
+
+    // Подстроки шума: предупреждения геометрии, физики и сущностей.
+    private static readonly string[] NoiseContains =
+    [
+        "dispatches,", " items loaded.", ".pbo - ", ".ebo - ", "Warning Message:",
+        "selection faces are less then", "must be >", "Accessing static object outside landscape",
+        "keep height animation", "slopelandcontact", "Unrecognized", "unknown animation source",
+        "Second driver found", "is obsolete:", "doesn't exists in fire geometry", "% min:",
+        "Invalid parent bone", "Bad uvSource", "Unknown hit sound", "pathgraph", "tests:",
+        "Ambient", "Building: ", "repeats:", "Config entry:"
+    ];
+
+    /// <summary>
+    /// Шум загрузки карты, который движок сыплет сотнями строк: предупреждения
+    /// геометрии и физики (PHYSICS, ENTITY (W), Warning, PerfWarning, Convex),
+    /// таблицы спавна, служебные категории (ENGINE, WORLD, NETWORK). В консоли
+    /// это бесполезно и мешает читать команды, чат и события мода. Строчки
+    /// нашего мода и сообщения об ошибках не скрываем.
+    /// </summary>
+    private static bool IsEngineNoiseOutput(string text)
+    {
+        var body = StripTimestamp(text);
+
+        if (body.Length == 0)
+        {
+            return false;
+        }
+
+        // Наш мод — всегда показываем, что бы там ни было.
+        if (body.Contains("[DayZPulse", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        // Настоящие ошибки важны — их в консоли оставляем.
+        if (body.Contains("error", StringComparison.OrdinalIgnoreCase) ||
+            body.Contains("exception", StringComparison.OrdinalIgnoreCase) ||
+            body.Contains("fatal", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        foreach (var prefix in NoisePrefixes)
+        {
+            if (body.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        foreach (var needle in NoiseContains)
+        {
+            if (body.Contains(needle, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        // Категория движка: "PHYSICS :", "ENTITY (W):", "PLAYER :", "NETWORK :".
+        if (IsEngineCategory(body))
+        {
+            return true;
+        }
+
+        // Тег в квадратных скобках: "[CE] : WARNING", "[Inputs]", "[StateMachine]".
+        if (body.Length > 1 && body[0] == '[' && char.IsAsciiLetterOrDigit(body[1]))
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Строка начинается с категории движка — слово из заглавных букв
+    /// (не меньше трёх), после которого идёт «:» или «(». Так отсеиваются
+    /// «PHYSICS : …», «ENTITY (W): …», «SCRIPT : …», но не «BattlEye …».
+    /// </summary>
+    private static bool IsEngineCategory(string body)
+    {
+        var i = 0;
+
+        if (i >= body.Length || !char.IsAsciiLetterUpper(body[i]))
+        {
+            return false;
+        }
+
+        i++;
+        var upperRun = 0;
+
+        while (i < body.Length && (char.IsAsciiLetterUpper(body[i]) || body[i] == '_'))
+        {
+            i++;
+            upperRun++;
+        }
+
+        if (upperRun < 2)
+        {
+            return false;
+        }
+
+        while (i < body.Length && body[i] == ' ')
+        {
+            i++;
+        }
+
+        return i < body.Length && (body[i] == ':' || body[i] == '(');
+    }
+
+    /// <summary>Убирает префикс времени («0:14:22 ») из строки движка.</summary>
+    private static string StripTimestamp(string text)
+    {
+        var s = text.TrimStart();
+        var i = 0;
+
+        while (i < s.Length && char.IsAsciiDigit(s[i]))
+        {
+            i++;
+        }
+
+        // Часы: 1–2 цифры, потом «:».
+        if (i == 0 || i > 2 || i >= s.Length || s[i] != ':')
+        {
+            return s.TrimEnd();
+        }
+
+        i++;
+
+        // Минуты и секунды: ровно по две цифры.
+        for (var part = 0; part < 2; part++)
+        {
+            var start = i;
+
+            while (i < s.Length && char.IsAsciiDigit(s[i]))
+            {
+                i++;
+            }
+
+            if (i - start != 2)
+            {
+                return s.TrimEnd();
+            }
+
+            if (part == 0)
+            {
+                if (i >= s.Length || s[i] != ':')
+                {
+                    return s.TrimEnd();
+                }
+
+                i++;
+            }
+        }
+
+        while (i < s.Length && s[i] == ' ')
+        {
+            i++;
+        }
+
+        return s[i..].TrimEnd();
     }
 
     /// <summary>
@@ -822,6 +1195,14 @@ public sealed class ServerSupervisor
 
     public void SampleResources()
     {
+        // В Linux состояние ведёт systemd: проверяем службу и, если она стала
+        // неактивной, переводим сервер в «остановлен» (мод мог упасть).
+        if (_unit is not null)
+        {
+            SampleSystemdResources();
+            return;
+        }
+
         Process? process;
         lock (_gate)
         {
@@ -901,6 +1282,283 @@ public sealed class ServerSupervisor
     }
 
     /// <summary>
+    /// Метрики и состояние сервера в Linux: берём PID у systemd, снимаем
+    /// ресурсы процесса и, если служба перестала быть активной, помечаем
+    /// сервер остановленным (перезапуск при сбое делает systemd по настройке
+    /// <c>Restart=</c>).
+    /// </summary>
+    private void SampleSystemdResources()
+    {
+        var unit = _unit!;
+
+        try
+        {
+            var active = unit.IsActiveAsync(CancellationToken.None).GetAwaiter().GetResult();
+            var pid = active ? unit.MainPidAsync(CancellationToken.None).GetAwaiter().GetResult() : null;
+
+            if (!active)
+            {
+                lock (_gate)
+                {
+                    if (_status.State is ServerState.Running or ServerState.Starting or ServerState.Stopping)
+                    {
+                        _status = _status with
+                        {
+                            State = ServerState.Stopped,
+                            ProcessId = null,
+                            StoppedAt = DateTimeOffset.Now,
+                            LastMessage = "Сервер остановлен (служба systemd)",
+                            CpuPercent = 0,
+                            WorkingSetBytes = 0,
+                            PrivateBytes = 0,
+                            ThreadCount = 0,
+                            LastSampleAt = null
+                        };
+
+                        RaiseStateChanged(ServerState.Running);
+                    }
+                }
+
+                StopConsoleTail();
+                return;
+            }
+
+            // Переход в «работает»: берём реальное время старта у systemd,
+            // иначе аптайм считался бы от момента подключения панели.
+            var needsStart = false;
+            lock (_gate)
+            {
+                needsStart = _status.State != ServerState.Running;
+            }
+
+            var startTime = needsStart
+                ? unit.StartTimeAsync(CancellationToken.None).GetAwaiter().GetResult()
+                : null;
+
+            lock (_gate)
+            {
+                // Служба активна, а панель может считать сервер остановленным
+                // (например, сразу после своего перезапуска) — приводим состояние
+                // к «работает», чтобы интерфейс не показывал его выключенным.
+                if (_status.State != ServerState.Running)
+                {
+                    _status = _status with
+                    {
+                        State = ServerState.Running,
+                        StartedAt = startTime ?? _status.StartedAt ?? DateTimeOffset.Now,
+                        StoppedAt = null,
+                        LastMessage = "Сервер работает (служба systemd)",
+                        LastError = null
+                    };
+
+                    RaiseStateChanged(ServerState.Stopped);
+                }
+
+                _status = _status with { ProcessId = pid };
+            }
+
+            // Панель перезапустилась — возобновляем чтение консоли сервера.
+            StartConsoleTail();
+
+            if (pid is not int processId)
+            {
+                return;
+            }
+
+            try
+            {
+                using var process = Process.GetProcessById(processId);
+                process.Refresh();
+
+                var cpu = 0.0;
+                try { cpu = CpuSampler.Sample(process); } catch { /* недоступно */ }
+
+                lock (_gate)
+                {
+                    _status = _status with
+                    {
+                        CpuPercent = cpu,
+                        WorkingSetBytes = process.WorkingSet64,
+                        PrivateBytes = process.PrivateMemorySize64,
+                        ThreadCount = process.Threads.Count,
+                        LastSampleAt = DateTimeOffset.Now
+                    };
+                }
+            }
+            catch
+            {
+                // Процесс мог перезапуститься между вызовами systemctl и чтением.
+                ClearResourceMetrics();
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "[{Server}] Не удалось опросить службу сервера.", Name);
+        }
+    }
+
+    /// <summary>
+    /// В Linux сервер ведёт systemd. Если служба активна — считаем сервер
+    /// работающим и подключаемся к её выводу (файл консоли). Так панель после
+    /// перезапуска снова видит уже работающий сервер, не перезапуская его.
+    /// </summary>
+    private void TryAttachSystemd()
+    {
+        var unit = _unit!;
+
+        try
+        {
+            if (!File.Exists(unit.UnitPath))
+            {
+                return;
+            }
+
+            var active = unit.IsActiveAsync(CancellationToken.None).GetAwaiter().GetResult();
+            if (!active)
+            {
+                return;
+            }
+
+            var pid = unit.MainPidAsync(CancellationToken.None).GetAwaiter().GetResult();
+
+            // Реальное время старта службы: панель могла подключиться к уже
+            // работающему серверу, и «сейчас» дало бы неверный аптайм.
+            var startTime = unit.StartTimeAsync(CancellationToken.None).GetAwaiter().GetResult();
+
+            lock (_gate)
+            {
+                if (_status.State == ServerState.Running && _status.ProcessId == pid)
+                {
+                    return; // Уже подключены.
+                }
+
+                _external = false;
+                _status = _status with
+                {
+                    State = ServerState.Running,
+                    ProcessId = pid,
+                    StartedAt = startTime ?? _status.StartedAt ?? DateTimeOffset.Now,
+                    StoppedAt = null,
+                    LastMessage = "Сервер работает (служба systemd)",
+                    LastError = null
+                };
+            }
+
+            StartConsoleTail();
+            AddSystemLine("Сервер работает — панель подключилась к службе systemd.");
+            _logger.LogInformation("[{Server}] Подключено к службе сервера (PID {Pid}).", Name, pid);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "[{Server}] Не удалось подключиться к службе сервера.", Name);
+        }
+    }
+
+    /// <summary>
+    /// Заводит чтение вывода сервера из файла консоли (Linux/systemd). Строки
+    /// попадают в консоль интерфейса так же, как если бы шли из канала процесса.
+    /// </summary>
+    private void StartConsoleTail()
+    {
+        if (_unit is null || _consoleTailCts is not null)
+        {
+            return;
+        }
+
+        var unit = _unit;
+        var cts = new CancellationTokenSource();
+        _consoleTailCts = cts;
+
+        try
+        {
+            _consoleTailOffset = File.Exists(unit.LogPath) ? new FileInfo(unit.LogPath).Length : 0;
+        }
+        catch
+        {
+            _consoleTailOffset = 0;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            while (!cts.IsCancellationRequested)
+            {
+                try
+                {
+                    await Task.Delay(500, cts.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+
+                try
+                {
+                    var text = ReadConsoleTail(unit.LogPath, ref _consoleTailOffset);
+                    if (text.Length > 0)
+                    {
+                        foreach (var line in text.Split('\n'))
+                        {
+                            var trimmed = line.TrimEnd('\r');
+                            if (trimmed.Length > 0)
+                            {
+                                OnOutput("out", trimmed);
+                            }
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogDebug(ex, "[{Server}] Не удалось прочитать консоль сервера.", Name);
+                }
+            }
+        }, cts.Token);
+    }
+
+    private void StopConsoleTail()
+    {
+        var cts = _consoleTailCts;
+        _consoleTailCts = null;
+
+        try { cts?.Cancel(); } catch { /* уже остановлен */ }
+        try { cts?.Dispose(); } catch { /* уже освобождён */ }
+    }
+
+    /// <summary>Дочитывает новые строки файла консоли сервера.</summary>
+    private static string ReadConsoleTail(string path, ref long offset)
+    {
+        try
+        {
+            if (!File.Exists(path))
+            {
+                return "";
+            }
+
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            if (stream.Length <= offset)
+            {
+                if (stream.Length < offset)
+                {
+                    offset = 0; // файл пересоздан
+                }
+                else
+                {
+                    return "";
+                }
+            }
+
+            stream.Seek(offset, SeekOrigin.Begin);
+            using var reader = new StreamReader(stream, Encoding.UTF8);
+            var text = reader.ReadToEnd();
+            offset = stream.Length;
+            return text;
+        }
+        catch
+        {
+            return "";
+        }
+    }
+
+    /// <summary>
     /// Ищет процесс сервера DayZ, запущенный не панелью, и подключается к нему:
     /// выставляет состояние «работает», PID и время старта. Это позволяет
     /// видеть сервер (и останавливать его) после перезапуска панели или если
@@ -908,6 +1566,14 @@ public sealed class ServerSupervisor
     /// </summary>
     private void TryAttachExternal()
     {
+        // В Linux состояние сервера определяет systemd, а не поиск процесса:
+        // служба может быть активна, а процесс — перезапускаться.
+        if (_unit is not null)
+        {
+            TryAttachSystemd();
+            return;
+        }
+
         try
         {
             var expected = Path.GetFileName(ServerPaths.Executable(_profile.Server));
@@ -1298,6 +1964,21 @@ public sealed class ServerSupervisor
     /// <summary>Корректно останавливает сервер при завершении приложения.</summary>
     public async Task ShutdownAsync(CancellationToken cancellationToken)    {
         CancelAutoRestart();
+        StopConsoleTail();
+
+        // В Linux сервером владеет systemd: при остановке панели сервер должен
+        // продолжать работать (иначе перезапуск панели ронял бы игровой сервер).
+        // Поэтому здесь его не гасим — просто закрываем чтение его консоли.
+        if (_unit is not null)
+        {
+            lock (_logGate)
+            {
+                _logFile?.Dispose();
+                _logFile = null;
+            }
+
+            return;
+        }
 
         try
         {

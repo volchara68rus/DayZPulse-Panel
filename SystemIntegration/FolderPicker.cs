@@ -55,7 +55,10 @@ public static class FolderPicker
     {
         if (!OperatingSystem.IsWindows())
         {
-            return FolderPickResult.Unavailable("Выбор папки доступен только в Windows.");
+            // В Linux панель обычно работает службой без рабочего стола, а
+            // системного диалога выбора папки нет — предлагаем ввести путь.
+            // Если графика доступна и есть zenity — используем его.
+            return PickLinux(initialPath, title);
         }
 
         if (!Environment.UserInteractive)
@@ -104,6 +107,62 @@ public static class FolderPicker
 
         return result;
     }
+
+    /// <summary>
+    /// Выбор папки в Linux. Системного диалога в панели нет (она работает в
+    /// фоне), но если у пользователя есть графическая сессия и утилита
+    /// <c>zenity</c>, открываем её диалог. Иначе честно сообщаем, что путь
+    /// нужно ввести вручную.
+    /// </summary>
+    private static FolderPickResult PickLinux(string? initialPath, string title)
+    {
+        try
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "zenity",
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            };
+
+            psi.ArgumentList.Add("--file-selection");
+            psi.ArgumentList.Add("--directory");
+            psi.ArgumentList.Add($"--title={title}");
+
+            var start = ResolveStartPath(initialPath) ?? initialPath;
+            if (!string.IsNullOrWhiteSpace(start))
+            {
+                psi.ArgumentList.Add($"--filename={start!.TrimEnd('/')}/");
+            }
+
+            using var process = System.Diagnostics.Process.Start(psi);
+            if (process is null)
+            {
+                return FolderPickResult.Unavailable(FallbackHint);
+            }
+
+            var output = process.StandardOutput.ReadToEnd().Trim();
+            process.WaitForExit(120000);
+
+            if (process.ExitCode != 0 || output.Length == 0)
+            {
+                return FolderPickResult.Cancelled();
+            }
+
+            return FolderPickResult.Ok(output);
+        }
+        catch
+        {
+            // zenity не установлен или нет графической сессии.
+            return FolderPickResult.Unavailable(FallbackHint);
+        }
+    }
+
+    private const string FallbackHint =
+        "Системный выбор папки недоступен в Linux. Введите путь вручную " +
+        "(например, /home/user/dayz-server).";
 
     private static FolderPickResult ShowDialog(string? initialPath, string title)
     {

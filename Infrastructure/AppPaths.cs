@@ -80,7 +80,8 @@ public static class AppPaths
     /// <summary>
     /// Каталог панели: явная настройка (<c>--data-dir</c> или переменная окружения),
     /// иначе — папка исполняемого файла. Если она недоступна для записи
-    /// (например, программа установлена в защищённый каталог), берём LocalAppData.
+    /// (например, программа установлена в защищённый каталог), берём каталог
+    /// пользователя: в Windows — LocalAppData, в Linux — XDG-каталог данных.
     /// </summary>
     private static string ResolveBaseDirectory()
     {
@@ -97,11 +98,33 @@ public static class AppPaths
             return nearExe;
         }
 
-        var fallback = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DayZPulse");
+        var fallback = DefaultDataDirectory();
 
         Directory.CreateDirectory(fallback);
         return fallback;
+    }
+
+    /// <summary>
+    /// Каталог данных по умолчанию для текущего пользователя. В Linux это
+    /// <c>$XDG_DATA_HOME/dayzpulse</c> (обычно <c>~/.local/share/dayzpulse</c>),
+    /// в Windows — <c>LocalAppData\DayZPulse</c>.
+    /// </summary>
+    private static string DefaultDataDirectory()
+    {
+        if (Platform.PlatformInfo.IsWindows)
+        {
+            return Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DayZPulse");
+        }
+
+        var xdg = Environment.GetEnvironmentVariable("XDG_DATA_HOME");
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
+        var root = !string.IsNullOrWhiteSpace(xdg)
+            ? xdg!
+            : Path.Combine(home, ".local", "share");
+
+        return Path.Combine(root, "dayzpulse");
     }
 
     private static bool IsWritable(string directory)
@@ -168,10 +191,6 @@ public static class AppPaths
 
     private static IEnumerable<string> LegacyCandidates()
     {
-        var programData = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "DayZPulse");
-        var localAppData = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DayZPulse");
         var fromEnv = Environment.GetEnvironmentVariable("DAYZPULSE_DATA");
 
         if (!string.IsNullOrWhiteSpace(fromEnv))
@@ -179,8 +198,23 @@ public static class AppPaths
             yield return Path.Combine(fromEnv!, "settings.json");
         }
 
-        yield return Path.Combine(programData, "settings.json");
-        yield return Path.Combine(localAppData, "settings.json");
+        if (Platform.PlatformInfo.IsWindows)
+        {
+            var programData = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "DayZPulse");
+            var localAppData = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DayZPulse");
+
+            yield return Path.Combine(programData, "settings.json");
+            yield return Path.Combine(localAppData, "settings.json");
+        }
+        else
+        {
+            // Запуск по старой инструкции из /opt: переносим данные в XDG-каталог.
+            yield return "/var/lib/dayzpulse/settings.json";
+            yield return "/etc/dayzpulse/settings.json";
+            yield return Path.Combine(DefaultDataDirectory(), "settings.json");
+        }
     }
 
     private static void CopyIfExists(string from, string to)

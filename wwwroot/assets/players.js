@@ -53,6 +53,9 @@ const Players = (() => {
         const chat = el('chatLog');
         if (chat) clear(chat);
 
+        // Курсор истории чата сбрасываем: у другого сервера своя история.
+        chatBefore = null;
+
         const mapPlayers = el('liveMapPlayers');
         if (mapPlayers) clear(mapPlayers);
 
@@ -265,6 +268,8 @@ const Players = (() => {
             if (!playerTrack || data.id !== playerTrack.id || !data.count) return;
 
             playerTrack.points = data.points;
+            playerTrack.segments = data.segments;
+            playerTrack.markers = data.markers;
             playerTrack.count = data.count;
             updateTrackControls();
             drawMapOverlay();
@@ -1372,7 +1377,14 @@ const Players = (() => {
         clear(box);
         try {
             const data = await App.api(apiPath(`/tracker/players/${encodeURIComponent(id)}/track?points=300`));
-            const track = { id, name: name || id, points: data.points ?? [], count: data.count ?? 0, visible: true };
+            const track = {
+                id, name: name || id,
+                points: data.points ?? [],
+                segments: data.segments ?? [],
+                markers: data.markers ?? [],
+                count: data.count ?? 0,
+                visible: true
+            };
             lastTrack = track;
 
             if (!track.count) {
@@ -1471,7 +1483,13 @@ const Players = (() => {
                 App.toast('Трек пуст', 'Для этого игрока пока нет точек.', 'warn');
                 return;
             }
-            await showTrackOnMap({ id, name: name || id, points: data.points, count: data.count });
+            await showTrackOnMap({
+                id, name: name || id,
+                points: data.points,
+                segments: data.segments ?? [],
+                markers: data.markers ?? [],
+                count: data.count
+            });
         } catch (error) {
             App.toast('Не удалось получить трек', error.message, 'error');
         }
@@ -1558,7 +1576,10 @@ const Players = (() => {
                 hint.textContent = 'Событий пока нет (киллы и чат читаются из админ-лога).';
                 rows.appendChild(hint);
             } else {
-                const icons = { death: '☠', kill: '🎯', chat: '💬' };
+                const icons = {
+                    death: '☠', kill: '🎯', suicide: '☠', env_death: '☠',
+                    chat: '💬', session_in: '➜', session_out: '⬅', respawn: '★'
+                };
 
                 for (const event of events) {
                     const row = document.createElement('div');
@@ -1634,52 +1655,80 @@ const Players = (() => {
         }
     }
 
-    /* ------------------------------------------------------ события игроков */
+    /* ------------------------------------------- события игроков (база) */
 
-    // Значки типов событий для ленты.
+    // Значки типов событий для карточки игрока.
     const EVENT_ICONS = {
         session_in: '🟢', session_out: '🔴', kill: '⚔', suicide: '☠', env_death: '☠',
-        hit: '💥', item_into_hands: '✋', item_out_hands: '🫳', item_attach: '🧥',
+        respawn: '★', hit: '💥', item_into_hands: '✋', item_out_hands: '🫳', item_attach: '🧥',
         item_detach: '🧦', item_cargo_in: '📥', item_cargo_out: '📤',
         build: '🏗', dismantle: '🔧', destroy: '💣', chat: '💬'
     };
 
-    /** Лента событий игроков из базы (их пишет мод через events.jsonl). */
+    /**
+     * Раздел «События игроков»: показывает базу игроков (в сети — сверху).
+     * Клик по строке открывает карточку игрока с его событиями, треком и
+     * заметкой. Раньше здесь была плоская лента событий без привязки к игроку.
+     */
     async function loadEvents() {
-        const body = el('eventRows');
+        const body = el('acPlayerRows');
         if (!body) return;
 
-        const filter = el('eventFilter')?.value ?? '';
-
         try {
-            const query = filter ? `?type=${encodeURIComponent(filter)}&limit=300` : '?limit=300';
-            const events = await App.api(apiPath('/tracker/events' + query));
+            const players = await App.api(apiPath('/tracker/database'));
+            players.sort((a, b) =>
+                (b.online - a.online) || (new Date(b.lastSeen) - new Date(a.lastSeen)));
+
+            text('acEventsCount', `${players.length} игроков · ${players.filter((p) => p.online).length} в сети`);
             clear(body);
 
-            if (!events.length) {
+            if (!players.length) {
                 const tr = document.createElement('tr');
-                const td = cell('Событий пока нет. Они появятся, когда мод пришлёт журнал.', 'muted');
-                td.colSpan = 3;
+                const td = cell('Записей нет — данных от мода пока не было.', 'muted');
+                td.colSpan = 8;
                 tr.appendChild(td);
                 body.appendChild(tr);
                 return;
             }
 
-            for (const event of events) {
+            for (const player of players) {
                 const tr = document.createElement('tr');
+                tr.className = 'clickable-row';
+                if (player.online) tr.style.background = '#12281a55';
+                tr.addEventListener('click', () => openPlayer(player.id));
 
-                tr.appendChild(cell(new Date(event.at).toLocaleTimeString('ru-RU'), 'mono'));
+                // Статус: в сети / не в сети.
+                const status = document.createElement('td');
+                const tag = document.createElement('span');
+                tag.className = 'tag ' + (player.online ? 'on' : 'off');
+                tag.textContent = player.online ? 'в сети' : 'не в сети';
+                status.appendChild(tag);
+                tr.appendChild(status);
 
-                const who = document.createElement('td');
-                who.textContent = event.playerName || event.playerId || '—';
-                tr.appendChild(who);
+                const name = document.createElement('td');
+                name.textContent = player.name || '(без имени)';
+                if (player.watch) {
+                    const star = document.createElement('span');
+                    star.className = 'star active';
+                    star.style.marginLeft = '6px';
+                    star.textContent = '★';
+                    star.title = 'В списке наблюдения';
+                    name.appendChild(star);
+                }
+                tr.appendChild(name);
 
-                const what = document.createElement('td');
-                const icon = document.createElement('span');
-                icon.textContent = (EVENT_ICONS[event.type] ?? '•') + ' ';
-                what.appendChild(icon);
-                what.appendChild(document.createTextNode(event.text ?? ''));
-                tr.appendChild(what);
+                tr.appendChild(steamCell(player.plainId || player.id));
+                tr.appendChild(cell(fmtTime(player.lastSeen)));
+                tr.appendChild(cell(player.sessions));
+                tr.appendChild(cell(fmtDuration(player.playtimeSeconds)));
+                tr.appendChild(cell(`${player.kills} / ${player.deaths}`));
+
+                const actions = document.createElement('td');
+                actions.className = 'actions';
+                const events = actionButton('События', () => openPlayer(player.id));
+                events.addEventListener('click', (event) => event.stopPropagation());
+                actions.appendChild(events);
+                tr.appendChild(actions);
 
                 body.appendChild(tr);
             }
@@ -1690,57 +1739,107 @@ const Players = (() => {
 
     /* --------------------------------------------------------------- чат */
 
-    async function loadChat() {
-        try {
-            const messages = await App.api(apiPath('/tracker/chat?limit=200'));
-            const box = el('chatLog');
-            clear(box);
+    // Самый старый показанный id — курсор для подгрузки более старых
+    // сообщений. null означает, что история показана «с конца».
+    let chatBefore = null;
+    let chatLoading = false;
 
-            if (!messages.length) {
+    /** Строит строку сообщения чата. */
+    function chatRow(message) {
+        const row = document.createElement('div');
+        row.className = 'chat-line';
+
+        // Сообщения администрации из панели помечаем каналом.
+        const isAdmin = (message.channel || '').toLowerCase() === 'admin';
+
+        const time = document.createElement('span');
+        time.className = 'ts';
+        time.textContent = new Date(message.at).toLocaleTimeString('ru-RU');
+
+        const author = document.createElement('b');
+        author.textContent = message.playerName || message.playerId || 'сервер';
+        if (isAdmin) author.className = 'chat-admin';
+
+        row.appendChild(time);
+        row.appendChild(author);
+
+        if (isAdmin) {
+            const badge = document.createElement('span');
+            badge.className = 'chat-badge';
+            badge.textContent = 'панель';
+            row.appendChild(badge);
+        }
+
+        const body = document.createElement('span');
+        body.textContent = ' ' + (message.text ?? '');
+        row.appendChild(body);
+
+        return row;
+    }
+
+    /**
+     * Загружает историю чата. Без аргументов заменяет список последними
+     * сообщениями (с учётом фильтров); с append — подгружает более старые
+     * выше уже показанных.
+     */
+    async function loadChat(options = {}) {
+        if (chatLoading) return;
+
+        const box = el('chatLog');
+
+        // Автообновление (раз в 5 с) не должно мешать листать историю:
+        // если пользователь прокрутил вверх, обновление пропускаем.
+        if (options.auto && box) {
+            const nearBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 60;
+            if (!nearBottom) return;
+        }
+
+        chatLoading = true;
+
+        try {
+            const search = (el('chatSearch')?.value ?? '').trim();
+            const player = (el('chatPlayerFilter')?.value ?? '').trim();
+            const params = new URLSearchParams({ limit: '200' });
+            if (chatBefore && options.append) params.set('before', String(chatBefore));
+            if (search) params.set('search', search);
+            if (player) params.set('player', player);
+
+            const messages = await App.api(apiPath('/tracker/chat?' + params.toString()));
+
+            const frag = document.createDocumentFragment();
+            if (!messages.length && !options.append) {
                 const hint = document.createElement('span');
                 hint.className = 'muted';
                 hint.textContent = 'Сообщений нет. Чат читается из админ-лога сервера (файлы .ADM).';
-                box.appendChild(hint);
-                return;
-            }
-
-            for (const message of messages) {
-                const row = document.createElement('div');
-                row.className = 'chat-line';
-
-                // Сообщения администрации из панели помечаем каналом.
-                const isAdmin = (message.channel || '').toLowerCase() === 'admin';
-
-                const time = document.createElement('span');
-                time.className = 'ts';
-                time.textContent = new Date(message.at).toLocaleTimeString('ru-RU');
-
-                const author = document.createElement('b');
-                author.textContent = message.playerName || message.playerId || 'сервер';
-                if (isAdmin) author.className = 'chat-admin';
-
-                row.appendChild(time);
-                row.appendChild(author);
-
-                if (isAdmin) {
-                    const badge = document.createElement('span');
-                    badge.className = 'chat-badge';
-                    badge.textContent = 'панель';
-                    row.appendChild(badge);
+                frag.appendChild(hint);
+            } else {
+                // Сообщения приходят новыми сверху — рисуем по возрастанию.
+                for (const message of messages.slice().reverse()) {
+                    frag.appendChild(chatRow(message));
                 }
-
-                const body = document.createElement('span');
-                body.textContent = ' ' + (message.text ?? '');
-
-                row.appendChild(body);
-                box.appendChild(row);
             }
 
-            box.scrollTop = box.scrollHeight;
+            if (options.append) {
+                box.prepend(frag);
+            } else {
+                box.replaceChildren(frag);
+                if (options.scrollToEnd !== false) box.scrollTop = box.scrollHeight;
+            }
 
-            text('chatState', `${messages.length} сообщений`);
+            // Курсор — самый старый id из загруженных (сообщения идут новыми
+            // сверху, значит минимальный id — последний в списке).
+            const oldest = messages.length ? messages[messages.length - 1] : null;
+            if (oldest) chatBefore = oldest.seq ?? oldest.id ?? null;
+
+            text('chatState', `${messages.length} сообщений` +
+                (options.append ? ' добавлено' : ''));
+
+            const older = el('chatOlder');
+            if (older) older.disabled = messages.length < 200;
         } catch (error) {
             App.toast('Чат недоступен', error.message, 'error');
+        } finally {
+            chatLoading = false;
         }
     }
 
@@ -1755,7 +1854,8 @@ const Players = (() => {
             // Отправка идёт через RCON (say -1): не грузит скрипты сервера.
             await App.api(apiPath('/tracker/chat'), { method: 'POST', body: { text: value } });
             el('chatInput').value = '';
-            await loadChat();
+            chatBefore = null;
+            await loadChat({ scrollToEnd: true });
         } catch (error) {
             App.toast('Не удалось отправить', error.message, 'error', 8000);
         } finally {
@@ -2255,47 +2355,207 @@ const Players = (() => {
         }
     }
 
-    /** Рисует линию перемещений выбранного игрока и подписи начала/конца. */
+    /** Рисует линию перемещений выбранного игрока и метки событий. */
     function drawTrack(ns, layer) {
         if (!layer || !playerTrack || !playerTrack.visible) return;
-        if (playerTrack.points.length < 2) return;
 
-        const screen = [];
-        for (const point of playerTrack.points) {
-            const at = mapToScreen(point.x, point.z);
-            if (at) screen.push(at);
+        // Сегменты приходят с сервера: линия обрывается на смерти/выходе.
+        // Если их нет (старый ответ), рисуем одну линию по точкам.
+        const segments = playerTrack.segments?.length
+            ? playerTrack.segments
+            : [{ points: playerTrack.points ?? [] }];
+
+        const all = [];
+        let drewAny = false;
+
+        for (const segment of segments) {
+            const screen = [];
+            for (const point of segment.points ?? []) {
+                const at = mapToScreen(point.x, point.z);
+                if (at) screen.push(at);
+            }
+
+            all.push(...screen);
+            if (screen.length < 2) continue;
+
+            drewAny = true;
+
+            const polyline = document.createElementNS(ns, 'polyline');
+            polyline.setAttribute('points', screen.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' '));
+            polyline.setAttribute('fill', 'none');
+            polyline.setAttribute('stroke', '#4a90d9');
+            polyline.setAttribute('stroke-width', '2.5');
+            polyline.setAttribute('stroke-linejoin', 'round');
+            polyline.setAttribute('stroke-linecap', 'round');
+            polyline.setAttribute('stroke-opacity', '0.9');
+            polyline.setAttribute('style', 'pointer-events:none');
+            layer.appendChild(polyline);
         }
 
-        if (screen.length < 2) return;
+        if (!drewAny && !all.length) return;
 
-        const polyline = document.createElementNS(ns, 'polyline');
-        polyline.setAttribute('points', screen.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' '));
-        polyline.setAttribute('fill', 'none');
-        polyline.setAttribute('stroke', '#4a90d9');
-        polyline.setAttribute('stroke-width', '2.5');
-        polyline.setAttribute('stroke-linejoin', 'round');
-        polyline.setAttribute('stroke-linecap', 'round');
-        polyline.setAttribute('stroke-opacity', '0.9');
-        polyline.setAttribute('style', 'pointer-events:none');
-        layer.appendChild(polyline);
+        // Подписи собираем в одном списке и расставляем с проверкой
+        // столкновений: раньше подпись начала трека и метка «зашёл» (та же
+        // точка) накладывались друг на друга и текст было не прочитать.
+        const labels = [];
 
         // Начало трека — зелёный кружок.
-        const start = screen[0];
-        const startDot = document.createElementNS(ns, 'circle');
-        startDot.setAttribute('cx', start.x);
-        startDot.setAttribute('cy', start.y);
-        startDot.setAttribute('r', '4');
-        startDot.setAttribute('fill', '#3fb950');
-        startDot.setAttribute('stroke', '#0a0e13');
-        startDot.setAttribute('stroke-width', '1.5');
-        layer.appendChild(startDot);
+        const start = all[0];
+        if (start) {
+            drawTrackDot(ns, layer, start, '#3fb950', 4, 'Начало трека');
 
-        drawTrackEnd(ns, layer, screen[screen.length - 1]);
+            const firstPoint = (segments[0]?.points ?? [])[0];
+            if (firstPoint?.at) {
+                labels.push({ x: start.x, y: start.y, text: clock(firstPoint.at), color: '#3fb950' });
+            }
+        }
+
+        const last = all[all.length - 1];
+        if (last) {
+            const allPoints = segments[segments.length - 1]?.points ?? [];
+            const lastAt = allPoints[allPoints.length - 1]?.at;
+
+            drawTrackEnd(ns, layer, last);
+            labels.push({ x: last.x, y: last.y, text: lastAt ? clock(lastAt) : 'сейчас', color: '#4a90d9' });
+        }
+
+        // Метки событий жизни: зашёл, вышел, умер, возродился.
+        for (const marker of playerTrack.markers ?? []) {
+            const request = drawTrackMarker(ns, layer, marker);
+            if (request) labels.push(request);
+        }
+
+        placeTrackLabels(ns, layer, labels);
     }
 
-    /** Маркер конца трека: точка + стрелка направления + подпись. */
+    /** Точка трека с всплывающей подсказкой. */
+    function drawTrackDot(ns, layer, at, color, radius, title) {
+        const dot = document.createElementNS(ns, 'circle');
+        dot.setAttribute('cx', at.x);
+        dot.setAttribute('cy', at.y);
+        dot.setAttribute('r', String(radius));
+        dot.setAttribute('fill', color);
+        dot.setAttribute('stroke', '#0a0e13');
+        dot.setAttribute('stroke-width', '1.5');
+        dot.setAttribute('style', 'pointer-events:auto');
+        layer.appendChild(dot);
+
+        if (title) {
+            const t = document.createElementNS(ns, 'title');
+            t.textContent = title;
+            dot.appendChild(t);
+        }
+    }
+
+    /**
+     * Расставляет подписи трека с отталкиванием: если две подписи попадают в
+     * одно место (например, «зашёл» и время начала), вторая сдвигается ниже,
+     * чтобы текст читался. Подписи рисуются поверх точек.
+     */
+    function placeTrackLabels(ns, layer, labels) {
+        const placed = [];
+        const widthOf = (text) => text.length * 5.6 + 6;
+        const height = 13;
+        const gap = height + 2;
+
+        for (const label of labels) {
+            const base = label.y - 12;
+            let y = base;
+
+            // Пробуем точки над меткой, затем под ней, всё дальше от центра.
+            // Так «зашёл» и время начала (та же точка) не сливаются в кашу.
+            for (let attempt = 0; attempt < 8; attempt++) {
+                const offset = attempt === 0 ? 0
+                    : (Math.ceil(attempt / 2)) * gap * (attempt % 2 === 1 ? -1 : 1);
+                y = base + offset;
+
+                const candidate = { x: label.x, y, w: widthOf(label.text), h: height };
+                const clash = placed.some((p) =>
+                    Math.abs(p.x - candidate.x) < (p.w + candidate.w) / 2 &&
+                    Math.abs(p.y - candidate.y) < (p.h + candidate.h) / 2);
+
+                if (!clash) {
+                    break;
+                }
+            }
+
+            placed.push({ x: label.x, y, w: widthOf(label.text), h: height });
+
+            const text = document.createElementNS(ns, 'text');
+            text.setAttribute('x', label.x);
+            text.setAttribute('y', y);
+            text.setAttribute('text-anchor', 'middle');
+            text.setAttribute('font-size', '9.5');
+            text.setAttribute('font-weight', '700');
+            text.setAttribute('fill', label.color);
+            text.setAttribute('stroke', '#0a0e13');
+            text.setAttribute('stroke-width', '2.5');
+            text.setAttribute('paint-order', 'stroke');
+            text.setAttribute('style', 'pointer-events:none');
+            text.textContent = label.text;
+            layer.appendChild(text);
+        }
+    }
+
+    const MARKER_STYLE = {
+        death:      { color: '#e5534b', glyph: '☠' },
+        respawn:    { color: '#3fb950', glyph: '★' },
+        session_in: { color: '#58a6ff', glyph: '➜' },
+        session_out:{ color: '#8b949e', glyph: '⬅' }
+    };
+
+    /** Маркер события жизни на треке: цветная точка со значком и подписью. */
+    function drawTrackMarker(ns, layer, marker) {
+        const at = mapToScreen(marker.x, marker.z);
+        if (!at) return null;
+
+        const style = MARKER_STYLE[marker.kind] ?? { color: '#d9a94a', glyph: '•' };
+
+        const g = document.createElementNS(ns, 'g');
+        g.setAttribute('transform', `translate(${at.x} ${at.y})`);
+        g.setAttribute('style', 'pointer-events:none');
+
+        const halo = document.createElementNS(ns, 'circle');
+        halo.setAttribute('r', '9');
+        halo.setAttribute('fill', style.color);
+        halo.setAttribute('fill-opacity', '0.25');
+        g.appendChild(halo);
+
+        const dot = document.createElementNS(ns, 'circle');
+        dot.setAttribute('r', '5');
+        dot.setAttribute('fill', style.color);
+        dot.setAttribute('stroke', '#0a0e13');
+        dot.setAttribute('stroke-width', '1.5');
+        dot.setAttribute('style', 'pointer-events:auto');
+        g.appendChild(dot);
+
+        const glyph = document.createElementNS(ns, 'text');
+        glyph.setAttribute('x', '0');
+        glyph.setAttribute('y', '3');
+        glyph.setAttribute('text-anchor', 'middle');
+        glyph.setAttribute('font-size', '7');
+        glyph.setAttribute('fill', '#0a0e13');
+        glyph.setAttribute('font-weight', '800');
+        glyph.textContent = style.glyph;
+        g.appendChild(glyph);
+
+        // Подробности метки — во всплывающей подсказке, чтобы они не
+        // накладывались на соседние точки.
+        const time = new Date(marker.at).toLocaleTimeString('ru-RU',
+            { hour: '2-digit', minute: '2-digit' });
+        const title = document.createElementNS(ns, 'title');
+        title.textContent = `${marker.label} · ${time}`;
+        dot.appendChild(title);
+
+        layer.appendChild(g);
+
+        // Просьба поставить подпись рядом (расставит placeTrackLabels).
+        return { x: at.x, y: at.y, text: `${marker.label} ${time}`, color: style.color };
+    }
+
+    /** Маркер конца трека: точка с кольцом и всплывающей подсказкой. */
     function drawTrackEnd(ns, layer, end) {
-        if (!end) return;
+        if (!end) return null;
 
         const color = '#4a90d9';
         const g = document.createElementNS(ns, 'g');
@@ -2313,22 +2573,21 @@ const Players = (() => {
         dot.setAttribute('fill', color);
         dot.setAttribute('stroke', '#0a0e13');
         dot.setAttribute('stroke-width', '2');
+        dot.setAttribute('style', 'pointer-events:auto');
         g.appendChild(dot);
 
-        const label = document.createElementNS(ns, 'text');
-        label.setAttribute('x', '0');
-        label.setAttribute('y', '-12');
-        label.setAttribute('text-anchor', 'middle');
-        label.setAttribute('font-size', '10');
-        label.setAttribute('font-weight', '700');
-        label.setAttribute('fill', color);
-        label.setAttribute('stroke', '#0a0e13');
-        label.setAttribute('stroke-width', '2.5');
-        label.setAttribute('paint-order', 'stroke');
-        label.textContent = 'сейчас';
-        g.appendChild(label);
+        const title = document.createElementNS(ns, 'title');
+        title.textContent = 'Конец трека';
+        dot.appendChild(title);
 
         layer.appendChild(g);
+        return g;
+    }
+
+    /** Время точки в формате ЧЧ:ММ. */
+    function clock(at) {
+        const date = new Date(at);
+        return isNaN(date) ? '' : date.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
     }
 
     /** Игровые метры → экранные пиксели контейнера карты. */
@@ -2862,7 +3121,6 @@ const Players = (() => {
         el('violationFilter')?.addEventListener('change', loadViolations);
         el('violationsRefresh')?.addEventListener('click', loadViolations);
         el('eventsRefresh')?.addEventListener('click', loadEvents);
-        el('eventFilter')?.addEventListener('change', loadEvents);
         el('commandsRefresh')?.addEventListener('click', loadCommands);
         el('commandsClear')?.addEventListener('click', () => {
             UI.confirm('Удалить всю очередь команд?', async () => {
@@ -2879,6 +3137,18 @@ const Players = (() => {
         el('chatInput')?.addEventListener('keydown', (event) => {
             if (event.key === 'Enter') { event.preventDefault(); broadcast(el('chatInput').value); }
         });
+
+        // История чата: подгрузка старых сообщений и фильтры.
+        el('chatOlder')?.addEventListener('click', () => loadChat({ append: true }));
+        el('chatRefresh')?.addEventListener('click', () => { chatBefore = null; loadChat({ scrollToEnd: true }); });
+
+        let chatFilterTimer = null;
+        const applyChatFilter = () => {
+            clearTimeout(chatFilterTimer);
+            chatFilterTimer = setTimeout(() => { chatBefore = null; loadChat({ scrollToEnd: false }); }, 300);
+        };
+        el('chatSearch')?.addEventListener('input', applyChatFilter);
+        el('chatPlayerFilter')?.addEventListener('input', applyChatFilter);
 
         el('playerModalClose')?.addEventListener('click', closePlayerCard);
         el('playerModal')?.addEventListener('click', (event) => {

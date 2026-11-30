@@ -592,6 +592,7 @@ public static class TrackerEndpoints
                 jobs = runtime.Profile.Schedule.Select(j => new
                 {
                     j.Id, j.Name, j.Type, j.Enabled, j.Mode, j.Time, j.IntervalMinutes, j.Payload,
+                    j.LockLeadMinutes,
                     lastRun = runtime.Schedule.LastRunOf(j.Id)
                 }),
                 history = runtime.Schedule.History
@@ -1023,7 +1024,7 @@ public static class TrackerEndpoints
         });
 
         api.MapGet("/servers/{serverId}/tracker/players/{id}/track", (string id, string serverId,
-            string? from, string? to, int? points, ServerRegistry registry) =>
+            string? from, string? to, int? points, ServerRegistry registry, TrackerService tracker) =>
         {
             var runtime = Require(registry, serverId);
             var now = DateTimeOffset.Now;
@@ -1033,15 +1034,30 @@ public static class TrackerEndpoints
             // горизонт задаёт срок хранения в базе.
             var fromAt = ParseDate(from) ?? now.AddDays(-90);
             var toAt = ParseDate(to) ?? now.AddDays(1);
-            var samples = runtime.Tracker.Track(id, fromAt, toAt, Math.Clamp(points ?? 600, 20, 5000));
+            var max = Math.Clamp(points ?? 600, 20, 5000);
+
+            // Собираем трек: точки без разрывов — обычная линия; резкий
+            // скачок координат (смерть → возрождение) обрывает линию.
+            var segments = BuildTrackSegments(runtime, id, fromAt, toAt, max);
+            var markers = CorrectRespawnMarkers(
+                LoadLifeEvents(tracker.Database(runtime), id, fromAt, toAt), segments);
 
             return Results.Ok(new
             {
                 id,
                 from = fromAt,
                 to = toAt,
-                count = samples.Count,
-                points = samples.Select(p => new { at = p.At, x = Math.Round(p.X, 1), z = Math.Round(p.Z, 1) })
+                count = segments.Sum(s => s.Points.Count),
+                segments = segments.Select(s => new
+                {
+                    from = s.From,
+                    to = s.To,
+                    points = s.Points.Select(p => new { at = p.At, x = Math.Round(p.X, 1), z = Math.Round(p.Z, 1) })
+                }),
+                // Плоский список для совместимости (проверки count в интерфейсе).
+                points = segments.SelectMany(s => s.Points)
+                    .Select(p => new { at = p.At, x = Math.Round(p.X, 1), z = Math.Round(p.Z, 1) }),
+                markers
             });
         });
 
@@ -1052,17 +1068,26 @@ public static class TrackerEndpoints
             var take = Math.Clamp(limit ?? 40, 1, 200);
 
             // Сначала события из базы (их пишет мод через events.jsonl) — они
-            // точнее и свежее. Если по игроку там пусто, добираем из старого
-            // источника (ADM-лог): до обновления мода событий в базе не будет.
+            // точнее и свежее. Плюс чат из истории: он в отдельной таблице,
+            // но в карточке игрока должен быть виден вместе с остальным.
             var stored = tracker.Database(runtime).LoadEvents(1000)
                 .Where(e => string.Equals(e.PlayerId, id, StringComparison.OrdinalIgnoreCase))
                 .Take(take)
-                .Select(e => new { at = e.At, kind = e.Type, text = DescribeEvent(e) })
+                .Select(e => new { at = e.At, kind = e.Type, text = DescribeEvent(e), x = e.X, z = e.Z })
+                .ToList();
+
+            var chat = tracker.Database(runtime).LoadChat(take, null, id, null)
+                .Select(c => new { at = c.At, kind = "chat", text = c.Text, x = 0.0, z = 0.0 })
+                .ToList();
+
+            var merged = stored.Concat(chat)
+                .OrderByDescending(e => e.at)
+                .Take(take)
                 .ToArray();
 
-            if (stored.Length > 0)
+            if (merged.Length > 0)
             {
-                return Results.Ok(stored);
+                return Results.Ok(merged);
             }
 
             var name = runtime.Tracker.LivePlayer(id)?.Name ?? runtime.Tracker.Player(id)?.Name ?? "";
@@ -1333,8 +1358,30 @@ public static class TrackerEndpoints
         api.MapGet("/servers/{serverId}/tracker/kills", (string serverId, int? limit, ServerRegistry registry) =>
             Results.Ok(Require(registry, serverId).Tracker.Kills(Math.Clamp(limit ?? 50, 1, 500))));
 
-        api.MapGet("/servers/{serverId}/tracker/chat", (string serverId, int? limit, ServerRegistry registry) =>
-            Results.Ok(Require(registry, serverId).Tracker.Chat(Math.Clamp(limit ?? 100, 1, 500))));
+        // История чата: из базы (наполняется из админ-лога и панели), с
+        // листанием назад по курсору и фильтрами. На первой странице
+        // подмешиваем свежие сообщения из памяти — они появляются мгновенно,
+        // а не после ближайшей записи в базу (раз в 10 секунд).
+        api.MapGet("/servers/{serverId}/tracker/chat", (string serverId, int? limit, long? before,
+            string? player, string? search, ServerRegistry registry, TrackerService tracker) =>
+        {
+            var runtime = Require(registry, serverId);
+            var take = Math.Clamp(limit ?? 200, 1, 1000);
+
+            var history = tracker.Database(runtime).LoadChat(take, before, player, search);
+
+            // Свежие (ещё не записанные) сообщения добавляем только на
+            // первой странице: при листании вверх нужна именно история.
+            var firstPage = before is not > 0;
+            if (!firstPage)
+            {
+                return Results.Ok(history);
+            }
+
+            var live = runtime.Tracker.Chat(Math.Min(take, 200));
+            var merged = MergeChat(history, live, player, search);
+            return Results.Ok(merged);
+        });
 
         // Отправка сообщения всем игрокам. Основной путь — через мод
         // (команда broadcast → ванильный RPC), он работает и без BattlEye.
@@ -1479,6 +1526,37 @@ public static class TrackerEndpoints
                 version = result.Version,
                 installed = PanelModService.IsInstalled(runtime.Profile),
                 restartRequired = runtime.Supervisor.IsRunning
+            });
+        });
+
+        // Удаление мода из конкретного сервера.
+        api.MapPost("/servers/{serverId}/panel-mod/uninstall", (string serverId, ServerRegistry registry,
+            PanelModService panelMod, ModManager mods, AuditLog audit, HttpContext ctx) =>
+        {
+            var runtime = Require(registry, serverId);
+
+            if (runtime.Supervisor.IsRunning)
+            {
+                return Results.BadRequest(new { error = "Остановите сервер — файлы мода заняты." });
+            }
+
+            var removed = panelMod.Uninstall(runtime.Profile);
+
+            if (removed.Count == 0)
+            {
+                return Results.BadRequest(new { error = "Мод и так не установлен." });
+            }
+
+            // Убираем @DayZPulse из параметров запуска.
+            mods.RebuildLaunchMods(serverId);
+            registry.Sync();
+
+            audit.Write(Actor(ctx), "panelmod.uninstall", runtime.Name, $"{removed.Count} элементов");
+            return Results.Ok(new
+            {
+                ok = true,
+                removed,
+                installed = PanelModService.IsInstalled(runtime.Profile)
             });
         });
 
@@ -2214,6 +2292,233 @@ public static class TrackerEndpoints
     private static ServerRuntime Require(ServerRegistry registry, string serverId) =>
         registry.Get(serverId) ?? throw new KeyNotFoundException($"Сервер не найден: {serverId}");
 
+    /// <summary>Точка трека с типом события (заход/выход/смерть/возрождение).</summary>
+    public sealed record TrackMarker(DateTimeOffset At, double X, double Z, string Kind, string Label);
+
+    /// <summary>Непрерывный участок пути между событиями жизни игрока.</summary>
+    public sealed record TrackSegment(DateTimeOffset From, DateTimeOffset To, IReadOnlyList<TrackPoint> Points);
+
+    /// <summary>
+    /// Строит трек игрока с разрывами. Обычные точки идут одной линией, но
+    /// резкий скачок координат обрывает сегмент: после смерти персонаж
+    /// возрождается в случайной точке карты, и без разрыва линия тянулась бы
+    /// через всю карту. Признак скачка — огромная скорость между соседними
+    /// замерами (нормальное движение даёт единицы м/с).
+    /// </summary>
+    private static List<TrackSegment> BuildTrackSegments(ServerRuntime runtime,
+        string id, DateTimeOffset from, DateTimeOffset to, int maxPoints)
+    {
+        var points = runtime.Tracker.RawTrack(id, from, to);
+        var segments = new List<TrackSegment>();
+
+        if (points.Count == 0)
+        {
+            return segments;
+        }
+
+        var current = new List<TrackPoint> { points[0] };
+
+        for (var i = 1; i < points.Count; i++)
+        {
+            var previous = points[i - 1];
+            var next = points[i];
+            var distance = Math.Sqrt(
+                Math.Pow(next.X - previous.X, 2) + Math.Pow(next.Z - previous.Z, 2));
+            var seconds = (next.At - previous.At).TotalSeconds;
+
+            // Разрыв: игрок мгновенно оказался в другом месте (смерть и
+            // возрождение, телепорт). Обычный бег — до 8 м/с, даже с просадкой
+            // FPS за 5 с не превысит ~200 м. 1 км — заведомо скачок.
+            var jump = distance > 1000 && (seconds <= 0 || distance / seconds > 100);
+
+            if (jump)
+            {
+                Push(segments, current, maxPoints);
+                current = [next];
+            }
+            else
+            {
+                current.Add(next);
+            }
+        }
+
+        Push(segments, current, maxPoints);
+        return segments;
+    }
+
+    /// <summary>
+    /// Переносит метку «возродился» на фактическую точку появления. Событие
+    /// мода приходит до того, как движок телепортирует игрока (мод видит ещё
+    /// место гибели), а настоящее место спавна — это начало ближайшего
+    /// сегмента трека после смерти. Без поправки метка стояла бы на месте гибели.
+    /// </summary>
+    private static List<TrackMarker> CorrectRespawnMarkers(
+        List<TrackMarker> markers, List<TrackSegment> segments)
+    {
+        for (var i = 0; i < markers.Count; i++)
+        {
+            if (markers[i].Kind != "respawn")
+            {
+                continue;
+            }
+
+            // Ближайшая смерть перед возрождением.
+            DateTimeOffset? deathAt = null;
+
+            for (var j = i - 1; j >= 0; j--)
+            {
+                if (markers[j].Kind == "death")
+                {
+                    deathAt = markers[j].At;
+                    break;
+                }
+            }
+
+            if (deathAt is null)
+            {
+                continue;
+            }
+
+            // Первая точка первого сегмента, начавшегося после смерти, —
+            // это и есть фактическое место возрождения.
+            var spawn = segments
+                .Where(s => s.From > deathAt.Value && s.Points.Count > 0)
+                .OrderBy(s => s.From)
+                .Select(s => s.Points[0])
+                .FirstOrDefault();
+
+            if (spawn is null)
+            {
+                continue;
+            }
+
+            markers[i] = markers[i] with { At = spawn.At, X = spawn.X, Z = spawn.Z };
+        }
+
+        return markers;
+    }
+
+    /// <summary>
+    /// Добавляет накопленный сегмент, прореживая его до разумного числа точек
+    /// (иначе линия из тысяч точек грузит браузер, а форма не меняется).
+    /// Сегмент из одной точки сохраняем — по нему ставится метка.
+    /// </summary>
+    private static void Push(List<TrackSegment> segments, List<TrackPoint> points, int maxPoints)
+    {
+        if (points.Count == 0)
+        {
+            return;
+        }
+
+        segments.Add(new TrackSegment(points[0].At, points[^1].At,
+            TrackerStore.ThinPublic(points, Math.Clamp(maxPoints, 20, 5000))));
+    }
+
+    /// <summary>
+    /// Ключевые события жизни игрока с координатами: заход, выход, смерть,
+    /// возрождение. Служат и для обрыва трека, и для меток на карте.
+    /// </summary>
+    private static List<TrackMarker> LoadLifeEvents(TrackerDatabase database, string id,
+        DateTimeOffset from, DateTimeOffset to)
+    {
+        var events = database.LoadLifeEvents(id, from, to);
+        var markers = new List<TrackMarker>(events.Count);
+
+        foreach (var e in events)
+        {
+            var (kind, label) = e.Kind switch
+            {
+                "session_in" => ("session_in", "зашёл"),
+                "session_out" => ("session_out", "вышел"),
+                "death" => ("death", "умер"),
+                "respawn" => ("respawn", "возродился"),
+                _ => ("event", e.Kind)
+            };
+
+            // Событие без координат (старые записи или неудачное чтение
+            // позиции) на карте не изобразить — пропускаем, чтобы не ставить
+            // метку в точке 0:0.
+            if (Math.Abs(e.X) < 0.01 && Math.Abs(e.Z) < 0.01)
+            {
+                continue;
+            }
+
+            markers.Add(new TrackMarker(e.At, e.X, e.Z, kind, label));
+        }
+
+        // События входа/выхода мод может прислать дважды (несколько хуков
+        // движка). Схлопываем метки одного типа, близкие по времени и месту.
+        var result = new List<TrackMarker>(markers.Count);
+
+        foreach (var marker in markers.OrderBy(m => m.At))
+        {
+            var duplicate = result.Any(m =>
+                m.Kind == marker.Kind &&
+                Math.Abs((m.At - marker.At).TotalSeconds) < 30 &&
+                Math.Abs(m.X - marker.X) < 50 &&
+                Math.Abs(m.Z - marker.Z) < 50);
+
+            if (!duplicate)
+            {
+                result.Add(marker);
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Склеивает историю чата из базы со свежими сообщениями из памяти,
+    /// отсекая дубли (сообщение, попавшее и в память, и в базу). Сортировка —
+    /// новые сверху; фильтры по игроку и тексту применяются к обоим спискам.
+    /// </summary>
+    private static IReadOnlyList<ChatEvent> MergeChat(IReadOnlyList<ChatEvent> history,
+        IReadOnlyList<ChatEvent> live, string? player, string? search)
+    {
+        var byName = !string.IsNullOrWhiteSpace(player);
+        var hasSearch = !string.IsNullOrWhiteSpace(search);
+        var needle = search?.Trim() ?? "";
+
+        bool Matches(ChatEvent m) =>
+            (!byName || string.Equals(m.PlayerId, player, StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(m.PlayerName, player, StringComparison.OrdinalIgnoreCase)) &&
+            (!hasSearch ||
+             (m.Text?.Contains(needle, StringComparison.OrdinalIgnoreCase) ?? false) ||
+             (m.PlayerName?.Contains(needle, StringComparison.OrdinalIgnoreCase) ?? false));
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var merged = new List<ChatEvent>(history.Count + live.Count);
+
+        // Сначала история (у неё настоящие id для курсора листания).
+        foreach (var message in history)
+        {
+            var key = $"{message.At.ToUnixTimeSeconds()}|{message.PlayerId}|{message.Text}";
+            if (seen.Add(key))
+            {
+                merged.Add(message);
+            }
+        }
+
+        foreach (var message in live)
+        {
+            if (!Matches(message))
+            {
+                continue;
+            }
+
+            var key = $"{message.At.ToUnixTimeSeconds()}|{message.PlayerId}|{message.Text}";
+            if (seen.Add(key))
+            {
+                merged.Add(message);
+            }
+        }
+
+        return merged
+            .OrderByDescending(m => m.At)
+            .ThenByDescending(m => m.Seq)
+            .ToArray();
+    }
+
     /// <summary>
     /// Кик или бан через RCON. Номер игрока в BattlEye берём либо из запроса,
     /// либо находим по его GUID/имени в списке <c>players</c>.
@@ -2372,6 +2677,7 @@ public static class TrackerEndpoints
     {
         "session_in" => "вошёл в игру",
         "session_out" => "вышел из игры",
+        "respawn" => "возродился",
         // В событии kill игрок строки — жертва, убийца — в KillerName.
         "kill" => "убит" +
                   (e.KillerName.Length > 0 ? $" игроком {e.KillerName}" : "") +

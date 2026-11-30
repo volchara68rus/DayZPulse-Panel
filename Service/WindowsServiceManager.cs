@@ -1,20 +1,17 @@
 using System.Diagnostics;
 using System.ServiceProcess;
 using DayZPulse.Infrastructure;
+using DayZPulse.Platform;
 
 namespace DayZPulse.Service;
 
-public sealed record ServiceStatusInfo(
-    bool Installed,
-    string Name,
-    string DisplayName,
-    string State,
-    string StartMode,
-    string? ExecutablePath,
-    bool IsElevated);
-
-/// <summary>Установка, удаление и управление службой Windows.</summary>
-public sealed class WindowsServiceManager
+/// <summary>
+/// Управление службой Windows (SCM): установка, удаление, запуск, остановка.
+/// Реализует общий <see cref="IServiceManager"/>, чтобы веб-API и жизненный цикл
+/// работали одинаково в Windows и Linux. Файл компилируется только в
+/// Windows-сборке (см. DayZPulse.csproj).
+/// </summary>
+public sealed class WindowsServiceManager : IServiceManager
 {
     private readonly ILogger<WindowsServiceManager> _logger;
 
@@ -23,24 +20,39 @@ public sealed class WindowsServiceManager
         _logger = logger;
     }
 
-    public static string ServiceName => "DayZPulse";
+    public string ServiceName => ServiceHost.Name;
+
+    public string DisplayName => ServiceHost.DisplayName;
+
+    public bool SupportsServiceControl => true;
+
+    /// <summary>Имя службы (совместимость со статическими вызовами).</summary>
+    public static string ServiceNameStatic => ServiceHost.Name;
+
+    /// <summary>Человекочитаемое название (совместимость).</summary>
+    public static string ServiceDisplayName => ServiceHost.DisplayName;
+
+    /// <summary>Описание службы (совместимость).</summary>
+    public static string ServiceDescription => ServiceHost.Description;
 
     /// <summary>
     /// Запущен ли текущий процесс как служба Windows. Нужно помощнику обновления:
     /// службу поднимает SCM (<c>sc start</c>), а трей — обычным запуском exe.
     /// </summary>
-    public static bool IsWindowsServiceHost() =>
-        Microsoft.Extensions.Hosting.WindowsServices.WindowsServiceHelpers.IsWindowsService();
-
-    public static string ServiceDisplayName => "DayZPulse — панель управления игровым сервером";
-
-    public static string ServiceDescription =>
-        "Запускает локальный веб-интерфейс для управления игровым сервером и следит за его процессом.";
+    public static bool IsWindowsServiceHost()
+    {
+#if WINDOWS
+        return Microsoft.Extensions.Hosting.WindowsServices.WindowsServiceHelpers.IsWindowsService();
+#else
+        return false;
+#endif
+    }
 
     public bool IsElevated
     {
         get
         {
+#if WINDOWS
             try
             {
                 using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
@@ -51,6 +63,9 @@ public sealed class WindowsServiceManager
             {
                 return false;
             }
+#else
+            return false;
+#endif
         }
     }
 
@@ -87,7 +102,7 @@ public sealed class WindowsServiceManager
             // Не критично.
         }
 
-        return new ServiceStatusInfo(installed, ServiceName, ServiceDisplayName, state, startMode, path, IsElevated);
+        return new ServiceStatusInfo(installed, ServiceName, DisplayName, state, startMode, path, IsElevated);
     }
 
     public async Task<string> InstallAsync(string? arguments, CancellationToken cancellationToken)
@@ -106,7 +121,7 @@ public sealed class WindowsServiceManager
         await RunScAsync(["delete", ServiceName], cancellationToken, ignoreErrors: true);
 
         await RunScAsync(
-            ["create", ServiceName, "binPath=", $"\"{exe}\" {arguments}", "start=", "auto", "DisplayName=", ServiceDisplayName],
+            ["create", ServiceName, "binPath=", $"\"{exe}\" {arguments}", "start=", "auto", "DisplayName=", DisplayName],
             cancellationToken);
 
         await RunScAsync(["description", ServiceName, ServiceDescription], cancellationToken, ignoreErrors: true);
@@ -140,6 +155,12 @@ public sealed class WindowsServiceManager
     {
         await RunScAsync(["stop", ServiceName], cancellationToken);
         return $"Отправлена команда остановки службы «{ServiceName}».";
+    }
+
+    /// <summary>Перезапуск службы Windows: ждём STOPPED и запускаем <c>sc start</c>.</summary>
+    public void ScheduleRestart()
+    {
+        Hosting.AppLifecycle.ScheduleServiceRestart(ServiceName);
     }
 
     private async Task WaitForStopAsync(TimeSpan timeout, CancellationToken cancellationToken)
