@@ -1700,7 +1700,7 @@ const Players = (() => {
                 const tr = document.createElement('tr');
                 tr.className = 'clickable-row';
                 if (player.online) tr.style.background = '#12281a55';
-                tr.addEventListener('click', () => openPlayer(player.id));
+                tr.addEventListener('click', () => openAnticheatEvents(player.id, player.name));
 
                 // Статус: в сети / не в сети.
                 const status = document.createElement('td');
@@ -1730,7 +1730,7 @@ const Players = (() => {
 
                 const actions = document.createElement('td');
                 actions.className = 'actions';
-                const events = actionButton('События', () => openPlayer(player.id));
+                const events = actionButton('События', () => openAnticheatEvents(player.id, player.name));
                 events.addEventListener('click', (event) => event.stopPropagation());
                 actions.appendChild(events);
                 tr.appendChild(actions);
