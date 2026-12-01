@@ -1307,6 +1307,12 @@ input.locked, input[readonly].locked{
 .pm-event-text{flex:1;color:var(--txt-2);word-break:break-word}
 .pm-event-time{flex:0 0 auto;font-size:11px}
 
+/* Модалка «События игрока» из античита: только то, что совершил игрок. */
+.ac-events-modal{max-width:640px;width:100%}
+.ac-events-list{max-height:60vh;min-height:120px}
+.ac-event-violation{background:rgba(229,83,75,.10);border:1px solid rgba(229,83,75,.28)}
+.ac-event-violation .pm-event-text{color:var(--txt)}
+
 /* ===================== ИНВЕНТАРЬ ИГРОКА (отдельное окно) ===================== */
 
 .pm-inv-modal{max-width:1000px;width:100%}

@@ -56,7 +56,7 @@ jobs:
           New-Item -ItemType Directory -Force dist\app | Out-Null
           Copy-Item publish\* dist\app -Recurse -Force
 
-          & $iscc "/DAppVersion=2.4.7" installer\DayZPulse.iss
+          & $iscc "/DAppVersion=2.4.8" installer\DayZPulse.iss
 
       - name: Артефакт (установщик)
         uses: actions/upload-artifact@v4

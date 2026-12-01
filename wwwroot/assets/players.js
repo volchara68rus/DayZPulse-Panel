@@ -27,6 +27,11 @@ const Players = (() => {
     // поэтому пустой список тоже должен отрисоваться (заглушкой).
     let eventsSignature = null;
 
+    // Игрок, чьи события открыты в модалке античита (защита от гонки ответов).
+    let acEventsCurrent = null;
+    // Id игрока для перехода в полную карточку по клику в модалке событий.
+    let acEventsPlayerId = null;
+
     /* ------------------------------------------------------------ утилиты */
 
     const el = (id) => document.getElementById(id);
@@ -1877,7 +1882,7 @@ const Players = (() => {
             if (!violations.length) {
                 const tr = document.createElement('tr');
                 const td = cell('Нарушений не зафиксировано.', 'muted');
-                td.colSpan = 7;
+                td.colSpan = 8;
                 tr.appendChild(td);
                 body.appendChild(tr);
                 return;
@@ -1892,7 +1897,7 @@ const Players = (() => {
                 button.type = 'button';
                 button.className = 'link';
                 button.textContent = violation.playerName || violation.playerId || '—';
-                button.addEventListener('click', () => openPlayer(violation.playerId));
+                button.addEventListener('click', () => openAnticheatEvents(violation.playerId, violation.playerName));
                 player.appendChild(button);
                 tr.appendChild(player);
 
@@ -1914,6 +1919,120 @@ const Players = (() => {
         } catch (error) {
             App.toast('Нарушения недоступны', error.message, 'error');
         }
+    }
+
+    /**
+     * Модалка событий игрока из античита: только то, что игрок совершил
+     * (нарушения, входы/выходы, предметы, постройки), без карточки персонажа.
+     * Строка открывает полную карточку — если нужно больше подробностей.
+     */
+    async function openAnticheatEvents(playerId, playerName) {
+        if (!playerId && !playerName) return;
+
+        const modal = el('acEventsModal');
+        const list = el('acEventsList');
+        if (!modal || !list) return;
+
+        text('acEventsTitle', playerName || playerId || 'События игрока');
+        clear(list);
+
+        const hint = document.createElement('span');
+        hint.className = 'muted';
+        hint.textContent = 'Загрузка…';
+        list.appendChild(hint);
+
+        modal.classList.add('open');
+
+        const key = playerId || playerName;
+        acEventsCurrent = key;
+        acEventsPlayerId = playerId || null;
+
+        try {
+            const [violations, events] = await Promise.all([
+                App.api(apiPath('/tracker/violations?player=' + encodeURIComponent(key))).catch(() => []),
+                playerId
+                    ? App.api(apiPath('/tracker/players/' + encodeURIComponent(playerId) + '/events?limit=100')).catch(() => [])
+                    : Promise.resolve([])
+            ]);
+
+            // Модалку успели закрыть или открыть другого игрока.
+            if (acEventsCurrent !== key) return;
+
+            // Сводим нарушения и события в один список «что совершил».
+            const merged = [];
+
+            for (const v of violations) {
+                merged.push({
+                    at: v.at,
+                    kind: 'violation',
+                    icon: '⛨',
+                    text: `${violationLabel(v.type)} · ${v.points} очк.` +
+                        (v.details ? ` — ${v.details}` : '') +
+                        (v.x || v.z ? ` (${fmtCoord(v.x)}:${fmtCoord(v.z)})` : '')
+                });
+            }
+
+            for (const e of events) {
+                merged.push({
+                    at: e.at,
+                    kind: e.kind,
+                    icon: EVENT_ICONS[e.kind] ?? '•',
+                    text: e.text
+                });
+            }
+
+            merged.sort((a, b) => new Date(b.at) - new Date(a.at));
+
+            clear(list);
+
+            if (!merged.length) {
+                const empty = document.createElement('span');
+                empty.className = 'muted';
+                empty.textContent = 'Событий по этому игроку пока нет.';
+                list.appendChild(empty);
+                return;
+            }
+
+            for (const item of merged) {
+                const row = document.createElement('div');
+                row.className = 'pm-event';
+                if (item.kind === 'violation') row.classList.add('ac-event-violation');
+
+                const ic = document.createElement('span');
+                ic.className = 'pm-event-ic';
+                ic.textContent = item.icon;
+
+                const textNode = document.createElement('span');
+                textNode.className = 'pm-event-text';
+                textNode.textContent = item.text;
+
+                const time = document.createElement('span');
+                time.className = 'pm-event-time mono muted';
+                time.textContent = fmtTime(item.at);
+
+                row.appendChild(ic);
+                row.appendChild(textNode);
+                row.appendChild(time);
+                list.appendChild(row);
+            }
+        } catch (error) {
+            if (acEventsCurrent !== key) return;
+            clear(list);
+            const err = document.createElement('span');
+            err.className = 'muted';
+            err.textContent = 'Не удалось получить события: ' + error.message;
+            list.appendChild(err);
+        }
+    }
+
+    /** Понятное название типа нарушения. */
+    function violationLabel(type) {
+        const map = {
+            teleport: 'телепорт', speed: 'ускорение', fly: 'полёт',
+            underground: 'под землёй', distance: 'невозможная дистанция',
+            damage: 'урон без оружия'
+        };
+        return map[(type || '').toLowerCase()] ?? (type || 'нарушение');
     }
 
     /* ------------------------------------------------------------ команды */
@@ -3158,6 +3277,17 @@ const Players = (() => {
         el('playerInvClose')?.addEventListener('click', () => el('playerInvModal').classList.remove('open'));
         el('playerInvModal')?.addEventListener('click', (event) => {
             if (event.target.id === 'playerInvModal') el('playerInvModal').classList.remove('open');
+        });
+
+        // Модалка событий игрока из античита.
+        const closeAcEvents = () => { acEventsCurrent = null; acEventsPlayerId = null; el('acEventsModal')?.classList.remove('open'); };
+        el('acEventsClose')?.addEventListener('click', closeAcEvents);
+        el('acEventsModal')?.addEventListener('click', (event) => {
+            if (event.target.id === 'acEventsModal') closeAcEvents();
+        });
+        // Клик по строке события — открыть полную карточку игрока.
+        el('acEventsList')?.addEventListener('click', () => {
+            if (acEventsPlayerId) openPlayer(acEventsPlayerId);
         });
 
         el('trackerSave')?.addEventListener('click', saveConfig);

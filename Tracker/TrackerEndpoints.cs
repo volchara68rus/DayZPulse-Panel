@@ -1456,12 +1456,21 @@ public static class TrackerEndpoints
             return Results.Ok(new { ok = true, via });
         });
 
-        api.MapGet("/servers/{serverId}/tracker/violations", (string serverId, string? type, int? limit, ServerRegistry registry) =>
+        api.MapGet("/servers/{serverId}/tracker/violations", (string serverId, string? type, string? player,
+            int? limit, ServerRegistry registry) =>
         {
             var items = Require(registry, serverId).Tracker.Violations(Math.Clamp(limit ?? 200, 1, 1000));
             if (!string.IsNullOrWhiteSpace(type))
             {
                 items = items.Where(v => string.Equals(v.Type, type, StringComparison.OrdinalIgnoreCase)).ToArray();
+            }
+
+            // Только нарушения конкретного игрока (модалка из античита).
+            if (!string.IsNullOrWhiteSpace(player))
+            {
+                items = items.Where(v =>
+                    string.Equals(v.PlayerId, player, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(v.PlayerName, player, StringComparison.OrdinalIgnoreCase)).ToArray();
             }
 
             return Results.Ok(items);
