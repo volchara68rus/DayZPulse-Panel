@@ -50,9 +50,16 @@ public sealed class ServerSupervisor
 
     // Юнит systemd, которым управляется сервер в Linux. Панель не владеет
     // процессом — его ведёт systemd, поэтому сервер живёт при перезапуске панели.
-    private readonly SystemdServerUnit? _unit;
+    /// <summary>
+    /// Хост сервера: способ запускать/останавливать его НЕЗАВИСИМО от панели.
+    /// В Linux — юнит systemd, в Windows — отдельный отсоединённый процесс с
+    /// выводом в файл. Панель процессом не владеет: переживает свой перезапуск
+    /// и обновление, а сервер продолжает работать (панель и сервер на одной
+    /// машине не мешают друг другу).
+    /// </summary>
+    private readonly IServerHost? _host;
 
-    /// <summary>В Linux сервером управляет отдельный юнит systemd (а не панель).</summary>
+    /// <summary>В Linux сервером управляет отдельный юнит systemd.</summary>
     private static bool UseSystemd => Platform.PlatformInfo.IsLinux;
 
     public ServerSupervisor(ILogger<ServerSupervisor> logger, SettingsStore settings,
@@ -66,7 +73,11 @@ public sealed class ServerSupervisor
 
         if (UseSystemd)
         {
-            _unit = new SystemdServerUnit(() => Profile);
+            _host = new SystemdServerUnit(() => Profile);
+        }
+        else if (Platform.PlatformInfo.IsWindows)
+        {
+            _host = new WindowsServerHost(() => Profile);
         }
     }
 
@@ -146,7 +157,7 @@ public sealed class ServerSupervisor
         get
         {
             // В Linux состоянием владеет systemd: процесс панель не держит.
-            if (_unit is not null)
+            if (_host is not null)
             {
                 return _status.State == ServerState.Running;
             }
@@ -331,9 +342,9 @@ public sealed class ServerSupervisor
 
             // В Linux сервер поднимает отдельный юнит systemd: панель не владеет
             // процессом, поэтому сервер переживает её перезапуск и обновление.
-            if (_unit is not null)
+            if (_host is not null)
             {
-                return await StartViaSystemdAsync(actor, options, executable, commandLine, cancellationToken);
+                return await StartViaHostAsync(actor, options, executable, commandLine, cancellationToken);
             }
 
             var encoding = _encodings.Resolve(options.ConsoleEncoding);
@@ -461,15 +472,16 @@ public sealed class ServerSupervisor
     }
 
     /// <summary>
-    /// Запуск сервера отдельным юнитом systemd. Панель пишет юнит по настройкам,
-    /// поднимает службу, фиксирует PID для метрик и заводит чтение её вывода
-    /// из файла (как консоль). Процессом владеет systemd — сервер не зависит
-    /// от того, запущена ли панель.
+    /// Запуск сервера отдельным хостом (Linux — юнит systemd, Windows —
+    /// отсоединённый процесс с выводом в файл). Хост пишет конфигурацию по
+    /// настройкам, поднимает сервер, фиксирует PID для метрик и заводит чтение
+    /// вывода из файла (как консоль). Процессом владеет хост, а не панель —
+    /// сервер не зависит от того, запущена ли панель.
     /// </summary>
-    private async Task<ServerStatus> StartViaSystemdAsync(string actor, ServerSettings options,
+    private async Task<ServerStatus> StartViaHostAsync(string actor, ServerSettings options,
         string executable, string commandLine, CancellationToken cancellationToken)
     {
-        var unit = _unit!;
+        var unit = _host!;
 
         lock (_gate)
         {
@@ -483,7 +495,7 @@ public sealed class ServerSupervisor
             _buffer.Clear();
         }
 
-        AddSystemLine($"Запуск (systemd): {Quote(executable)} {commandLine}", ownerOnly: true);
+        AddSystemLine($"Запуск: {Quote(executable)} {commandLine}", ownerOnly: true);
         AddSystemLine($"Рабочий каталог: {ServerPaths.WorkingDirectory(options)}", ownerOnly: true);
 
         await unit.EnsureInstalledAsync(cancellationToken);
@@ -502,7 +514,7 @@ public sealed class ServerSupervisor
 
         var pid = await unit.StartAsync(cancellationToken);
 
-        // Ждём, пока служба реально станет активной: пользователю важно видеть
+        // Ждём, пока сервер реально станет активным: пользователю важно видеть
         // работающий сервер, а не промежуточное «запускается».
         for (var attempt = 0; attempt < 30 && !await unit.IsActiveAsync(cancellationToken); attempt++)
         {
@@ -511,9 +523,9 @@ public sealed class ServerSupervisor
 
         if (!await unit.IsActiveAsync(cancellationToken))
         {
-            SetState(ServerState.Failed, "Сервер не запустился (systemd).",
-                "Служба сервера не перешла в состояние active.");
-            throw new ServerStartException("Служба сервера не запустилась: проверьте журнал сервера.");
+            SetState(ServerState.Failed, "Сервер не запустился.",
+                "Процесс сервера не перешёл в состояние active.");
+            throw new ServerStartException("Сервер не запустился: проверьте журнал сервера.");
         }
 
         pid ??= await unit.MainPidAsync(cancellationToken);
@@ -528,16 +540,14 @@ public sealed class ServerSupervisor
                 StoppedAt = null,
                 ExitCode = null,
                 LastError = null,
-                LastMessage = "Сервер запущен (служба systemd)"
+                LastMessage = "Сервер запущен"
             };
         }
 
         StartConsoleTail();
         RaiseStateChanged(ServerState.Starting);
-        AddSystemLine(pid is int p ? $"Сервер запущен службой systemd, PID {p}." : "Сервер запущен службой systemd.",
-            ownerOnly: true);
-        _logger.LogInformation("[{Server}] Сервер запущен службой systemd (PID {Pid}) пользователем {Actor}.",
-            Name, pid, actor);
+        AddSystemLine(pid is int p ? $"Сервер запущен, PID {p}." : "Сервер запущен.", ownerOnly: true);
+        _logger.LogInformation("[{Server}] Сервер запущен (PID {Pid}) пользователем {Actor}.", Name, pid, actor);
 
         return Status;
     }
@@ -549,9 +559,9 @@ public sealed class ServerSupervisor
         {
             // В Linux сервером владеет systemd: останавливаем службу — она
             // пришлёт сигнал и, при упорстве процесса, добьёт его.
-            if (_unit is not null)
+            if (_host is not null)
             {
-                await StopViaSystemdAsync(actor, cancellationToken);
+                await StopViaHostAsync(actor, cancellationToken);
                 return Status;
             }
 
@@ -657,13 +667,13 @@ public sealed class ServerSupervisor
     }
 
     /// <summary>
-    /// Остановка сервера в Linux: гасим службу systemd. Мягкий сигнал даёт
-    /// серверу сохранить мир; если он не завершится за отведённое время,
-    /// systemd добьёт процесс (SIGKILL) — процесс не останется висеть.
+    /// Остановка сервера через его хост (Linux — служба systemd, Windows —
+    /// процесс сервера). Хост гасит сервер; если тот не завершится за
+    /// отведённое время, процесс будет добит — висеть не останется.
     /// </summary>
-    private async Task StopViaSystemdAsync(string actor, CancellationToken cancellationToken)
+    private async Task StopViaHostAsync(string actor, CancellationToken cancellationToken)
     {
-        var unit = _unit!;
+        var unit = _host!;
 
         lock (_gate)
         {
@@ -685,14 +695,14 @@ public sealed class ServerSupervisor
         SetState(ServerState.Stopping, "Остановка сервера", null);
         await unit.StopAsync(cancellationToken);
 
-        // Ждём, пока служба действительно остановится.
+        // Ждём, пока сервер действительно остановится.
         for (var attempt = 0; attempt < 40 && await unit.IsActiveAsync(cancellationToken); attempt++)
         {
             try { await Task.Delay(250, cancellationToken); } catch (OperationCanceledException) { break; }
         }
 
         CleanupAfterStop();
-        _logger.LogInformation("[{Server}] Сервер остановлен службой systemd пользователем {Actor}.", Name, actor);
+        _logger.LogInformation("[{Server}] Сервер остановлен хостом пользователем {Actor}.", Name, actor);
         RaiseStateChanged(ServerState.Stopping);
     }
 
@@ -1127,6 +1137,44 @@ public sealed class ServerSupervisor
         }
     }
 
+    /// <summary>
+    /// Планирует автоперезапуск, если он включён и лимит не превышен.
+    /// Используется в host-режиме (Linux/Windows), где панель не ловит событие
+    /// завершения процесса напрямую.
+    /// </summary>
+    private void MaybeAutoRestart(ServerSettings options)
+    {
+        var shouldRestart = false;
+
+        lock (_gate)
+        {
+            _restartHistory.RemoveAll(t => DateTimeOffset.Now - t >
+                TimeSpan.FromMinutes(Math.Max(1, options.AutoRestartWindowMinutes)));
+
+            if (options.AutoRestartOnCrash)
+            {
+                if (_restartHistory.Count >= Math.Max(1, options.MaxAutoRestarts))
+                {
+                    _status = _status with
+                    {
+                        LastError = $"Автоперезапуск остановлен: превышен лимит ({options.MaxAutoRestarts} за {options.AutoRestartWindowMinutes} мин)."
+                    };
+                }
+                else
+                {
+                    shouldRestart = true;
+                    _status = _status with { AutoRestartArmed = true };
+                }
+            }
+        }
+
+        if (shouldRestart)
+        {
+            _logger.LogWarning("[{Server}] Сервер завершился неожиданно, запланирован автоперезапуск.", Name);
+            ScheduleAutoRestart(options.AutoRestartDelaySeconds);
+        }
+    }
+
     private void ScheduleAutoRestart(int delaySeconds)
     {
         CancelAutoRestart(clearArmed: false);
@@ -1197,9 +1245,9 @@ public sealed class ServerSupervisor
     {
         // В Linux состояние ведёт systemd: проверяем службу и, если она стала
         // неактивной, переводим сервер в «остановлен» (мод мог упасть).
-        if (_unit is not null)
+        if (_host is not null)
         {
-            SampleSystemdResources();
+            SampleHostResources();
             return;
         }
 
@@ -1287,9 +1335,9 @@ public sealed class ServerSupervisor
     /// сервер остановленным (перезапуск при сбое делает systemd по настройке
     /// <c>Restart=</c>).
     /// </summary>
-    private void SampleSystemdResources()
+    private void SampleHostResources()
     {
-        var unit = _unit!;
+        var unit = _host!;
 
         try
         {
@@ -1298,28 +1346,47 @@ public sealed class ServerSupervisor
 
             if (!active)
             {
+                // Сервер перестал быть активным. Если панель его не гасила —
+                // это сбой: при включённом автоперезапуске поднимаем снова
+                // (как делал обработчик Exited при владении процессом).
+                var intentional = false;
+                var previousState = _status.State;
+                ServerSettings options;
+
                 lock (_gate)
                 {
+                    intentional = _intentionalStop;
+                    options = _profile.Server;
+
                     if (_status.State is ServerState.Running or ServerState.Starting or ServerState.Stopping)
                     {
                         _status = _status with
                         {
-                            State = ServerState.Stopped,
+                            State = intentional ? ServerState.Stopped : ServerState.Crashed,
                             ProcessId = null,
                             StoppedAt = DateTimeOffset.Now,
-                            LastMessage = "Сервер остановлен (служба systemd)",
+                            LastMessage = intentional ? "Сервер остановлен" : "Сервер завершился",
                             CpuPercent = 0,
                             WorkingSetBytes = 0,
                             PrivateBytes = 0,
                             ThreadCount = 0,
                             LastSampleAt = null
                         };
-
-                        RaiseStateChanged(ServerState.Running);
                     }
                 }
 
                 StopConsoleTail();
+
+                if (!intentional)
+                {
+                    RaiseStateChanged(previousState);
+                    MaybeAutoRestart(options);
+                }
+                else
+                {
+                    RaiseStateChanged(ServerState.Running);
+                }
+
                 return;
             }
 
@@ -1402,13 +1469,13 @@ public sealed class ServerSupervisor
     /// работающим и подключаемся к её выводу (файл консоли). Так панель после
     /// перезапуска снова видит уже работающий сервер, не перезапуская его.
     /// </summary>
-    private void TryAttachSystemd()
+    private void TryAttachHost()
     {
-        var unit = _unit!;
+        var unit = _host!;
 
         try
         {
-            if (!File.Exists(unit.UnitPath))
+            if (!unit.Exists)
             {
                 return;
             }
@@ -1460,12 +1527,12 @@ public sealed class ServerSupervisor
     /// </summary>
     private void StartConsoleTail()
     {
-        if (_unit is null || _consoleTailCts is not null)
+        if (_host is null || _consoleTailCts is not null)
         {
             return;
         }
 
-        var unit = _unit;
+        var unit = _host;
         var cts = new CancellationTokenSource();
         _consoleTailCts = cts;
 
@@ -1568,9 +1635,9 @@ public sealed class ServerSupervisor
     {
         // В Linux состояние сервера определяет systemd, а не поиск процесса:
         // служба может быть активна, а процесс — перезапускаться.
-        if (_unit is not null)
+        if (_host is not null)
         {
-            TryAttachSystemd();
+            TryAttachHost();
             return;
         }
 
@@ -1969,7 +2036,7 @@ public sealed class ServerSupervisor
         // В Linux сервером владеет systemd: при остановке панели сервер должен
         // продолжать работать (иначе перезапуск панели ронял бы игровой сервер).
         // Поэтому здесь его не гасим — просто закрываем чтение его консоли.
-        if (_unit is not null)
+        if (_host is not null)
         {
             lock (_logGate)
             {

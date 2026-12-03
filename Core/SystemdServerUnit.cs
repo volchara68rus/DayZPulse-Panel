@@ -12,7 +12,7 @@ namespace DayZPulse.Core;
 /// перезапуск и обновление панели, а при сбое его поднимает systemd, а не
 /// супервизор панели. Вывод сервера идёт в файл — панель читает его как консоль.
 /// </summary>
-public sealed class SystemdServerUnit
+public sealed class SystemdServerUnit : IServerHost
 {
     private readonly Func<ServerProfile> _profile;
 
@@ -29,6 +29,9 @@ public sealed class SystemdServerUnit
 
     /// <summary>Путь к файлу юнита.</summary>
     public string UnitPath => $"/etc/systemd/system/{UnitName}.service";
+
+    /// <summary>Юнит записан на диск.</summary>
+    public bool Exists => File.Exists(UnitPath);
 
     /// <summary>
     /// Файл, куда сервер пишет свой вывод. Панель читает его как консоль
