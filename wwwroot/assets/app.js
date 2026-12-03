@@ -4805,6 +4805,48 @@ async function loadLauncherBuild() {
     }
 }
 
+/** Скачивает эталонный exe лаунчера с сайта (в фоне, с прогрессом). */
+async function downloadLauncherTemplate() {
+    const button = $('launcherGetTemplate');
+    if (button) { button.disabled = true; }
+
+    try {
+        await api('/launcher/template', { method: 'POST' });
+        toast('Загрузка началась', 'Эталонный лаунчер скачивается в фоне (~100 МБ).', 'info', 6000);
+
+        // Опрашиваем прогресс, пока идёт загрузка.
+        const poll = async () => {
+            try {
+                const data = await api('/launcher/build');
+                if (button) {
+                    button.textContent = data.downloading
+                        ? `Загрузка ${data.downloadPercent ?? 0}%`
+                        : 'Скачать лаунчер';
+                }
+
+                if (data.downloading) {
+                    setTimeout(poll, 1500);
+                    return;
+                }
+
+                if (button) button.disabled = false;
+                loadLauncherBuild();
+
+                if (data.template) {
+                    toast('Лаунчер скачан', 'Теперь доступна кнопка «Собрать лаунчер».', 'info', 6000);
+                }
+            } catch {
+                if (button) { button.disabled = false; button.textContent = 'Скачать лаунчер'; }
+            }
+        };
+
+        setTimeout(poll, 1500);
+    } catch (error) {
+        toast('Не удалось скачать', error.message, 'error', 9000);
+        if (button) { button.disabled = false; button.textContent = 'Скачать лаунчер'; }
+    }
+}
+
 /** Собирает exe лаунчера с вшитым конфигом. */
 async function buildLauncher() {
     const button = $('launcherBuild');
@@ -5003,6 +5045,7 @@ $('jobCancelX').addEventListener('click', () => $('jobModal').classList.remove('
 
 $('launcherSave')?.addEventListener('click', saveLauncher);
 $('launcherBuild')?.addEventListener('click', buildLauncher);
+$('launcherGetTemplate')?.addEventListener('click', downloadLauncherTemplate);
 $('launcherExport')?.addEventListener('click', () => {
     // Файл отдаёт панель; скачиваем как launcher.json для сайта админа.
     window.location.href = '/api/launcher/export';

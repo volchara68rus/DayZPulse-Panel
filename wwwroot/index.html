@@ -1132,6 +1132,7 @@
           <h2><span class="ic">🚀</span>Клиентский лаунчер</h2>
           <button class="btn ghost sm" id="launcherDesigner" type="button">🎨 Конструктор</button>
           <button class="btn ghost sm" id="launcherExport" type="button">Скачать launcher.json</button>
+          <button class="btn ghost sm" id="launcherGetTemplate" type="button">Скачать лаунчер</button>
           <button class="btn primary sm" id="launcherBuild" type="button">Собрать лаунчер</button>
           <button class="btn primary sm" id="launcherSave" type="button">Сохранить</button>
         </div>
@@ -1747,6 +1748,13 @@
       <b>Конструктор лаунчера</b>
       <span class="muted" id="designerHint" style="font-size:12px">перетащите блоки на холст; кликните — свойства справа</span>
       <button class="x" id="designerClose" type="button" aria-label="Закрыть">×</button>
+    </div>
+
+    <div class="designer-toolbar">
+      <button class="btn ghost sm" id="designerUndo" type="button" title="Отменить (Ctrl+Z)">↶ Отменить</button>
+      <button class="btn ghost sm" id="designerRedo" type="button" title="Повторить (Ctrl+Y)">↷ Повторить</button>
+      <button class="btn ghost sm" id="designerDup" type="button" title="Дублировать выбранный (Ctrl+D)">⧉ Дублировать</button>
+      <label class="check" style="margin-left:8px"><input type="checkbox" id="designerGrid" checked> Привязка к сетке</label>
     </div>
 
     <div class="designer-body">

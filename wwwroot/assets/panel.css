@@ -1596,3 +1596,10 @@ input.locked, input[readonly].locked{
   font-size:12.5px;font-weight:700;color:var(--txt);padding:4px 4px 8px;
   border-bottom:1px solid var(--line);margin-bottom:6px;
 }
+
+/* Тулбар конструктора (undo/redo/сетка). */
+.designer-toolbar{
+  display:flex;align-items:center;gap:8px;padding:10px 16px;
+  border-bottom:1px solid var(--line);background:#0c1218;
+}
+.designer-toolbar .check{margin:0}

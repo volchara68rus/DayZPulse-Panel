@@ -47,6 +47,13 @@ const LauncherDesigner = (() => {
     let selected = null;
     let dirty = false;
 
+    // История для undo/redo: снимки JSON раскладки.
+    let history = [];
+    let historyIndex = -1;
+    // Привязка перемещения/размера к сетке (кратно GRID).
+    let snapToGrid = true;
+    const GRID = 10;
+
     let canvas, screensBar, palette, props, status;
 
     const el = (id) => document.getElementById(id);
@@ -75,6 +82,10 @@ const LauncherDesigner = (() => {
         activeScreen = layout.screens[0].id;
         selected = null;
         dirty = false;
+
+        history = [];
+        historyIndex = -1;
+        pushHistory();
 
         buildPalette();
         renderScreens();
@@ -217,6 +228,7 @@ const LauncherDesigner = (() => {
         layout.screens.push({ id, title, icon: '★', blocks: [] });
         activeScreen = id;
         markDirty();
+        pushHistory();
         renderScreens();
         renderCanvas();
         renderProps();
@@ -307,7 +319,12 @@ const LauncherDesigner = (() => {
             let x = Math.round(originX + (p.x - start.x));
             let y = Math.round(originY + (p.y - start.y));
 
-            // Притягиваем к сетке 2 px и не выпускаем за холст.
+            if (snapToGrid) {
+                x = Math.round(x / GRID) * GRID;
+                y = Math.round(y / GRID) * GRID;
+            }
+
+            // Не выпускаем за холст.
             x = clamp(x, 0, layout.width - block.w);
             y = clamp(y, 0, layout.height - block.h);
 
@@ -321,6 +338,7 @@ const LauncherDesigner = (() => {
             document.removeEventListener('mousemove', onMove);
             document.removeEventListener('mouseup', onUp);
             markDirty();
+            pushHistory();
             renderProps();
         };
 
@@ -342,6 +360,11 @@ const LauncherDesigner = (() => {
             let w = Math.round(originW + (p.x - start.x));
             let h = Math.round(originH + (p.y - start.y));
 
+            if (snapToGrid) {
+                w = Math.round(w / GRID) * GRID;
+                h = Math.round(h / GRID) * GRID;
+            }
+
             w = clamp(w, 40, layout.width - block.x);
             h = clamp(h, 24, layout.height - block.y);
 
@@ -355,6 +378,7 @@ const LauncherDesigner = (() => {
             document.removeEventListener('mousemove', onMove);
             document.removeEventListener('mouseup', onUp);
             markDirty();
+            pushHistory();
             renderProps();
         };
 
@@ -364,6 +388,84 @@ const LauncherDesigner = (() => {
 
     function clamp(value, min, max) {
         return Math.max(min, Math.min(max, value));
+    }
+
+    /* ------------------------------------------------------------ история */
+
+    /** Снимок раскладки в стек истории (для undo/redo). */
+    function pushHistory() {
+        const snapshot = JSON.stringify(layout);
+
+        // Отбрасываем «будущее», если после undo что-то поменяли.
+        history = history.slice(0, historyIndex + 1);
+
+        if (history[history.length - 1] === snapshot) {
+            return;
+        }
+
+        history.push(snapshot);
+
+        // Ограничиваем глубину истории.
+        if (history.length > 60) {
+            history.shift();
+        }
+
+        historyIndex = history.length - 1;
+    }
+
+    function undo() {
+        if (historyIndex <= 0) return;
+        historyIndex--;
+        layout = JSON.parse(history[historyIndex]);
+        selected = null;
+        markDirty();
+        renderScreens();
+        renderCanvas();
+        renderProps();
+    }
+
+    function redo() {
+        if (historyIndex >= history.length - 1) return;
+        historyIndex++;
+        layout = JSON.parse(history[historyIndex]);
+        selected = null;
+        markDirty();
+        renderScreens();
+        renderCanvas();
+        renderProps();
+    }
+
+    /** Дублирует выбранный блок со сдвигом. */
+    function duplicateSelected() {
+        if (!selected) return;
+        const screen = currentScreen();
+        if (!screen) return;
+
+        const copy = JSON.parse(JSON.stringify(selected));
+        copy.id = uid();
+        copy.x = clamp(copy.x + GRID, 0, layout.width - copy.w);
+        copy.y = clamp(copy.y + GRID, 0, layout.height - copy.h);
+
+        screen.blocks.push(copy);
+        selected = copy;
+        markDirty();
+        pushHistory();
+        renderCanvas();
+        renderProps();
+    }
+
+    /** Удаляет выбранный блок. */
+    function deleteSelected() {
+        if (!selected) return;
+        const screen = currentScreen();
+        if (!screen) return;
+
+        screen.blocks = screen.blocks.filter((b) => b.id !== selected.id);
+        selected = null;
+        markDirty();
+        pushHistory();
+        renderCanvas();
+        renderProps();
     }
 
     /** Добавляет блок в центр холста (из палитры кликом). */
@@ -390,6 +492,7 @@ const LauncherDesigner = (() => {
         screen.blocks.push(block);
         selected = block;
         markDirty();
+        pushHistory();
         renderCanvas();
         renderProps();
     }
@@ -401,11 +504,19 @@ const LauncherDesigner = (() => {
         if (!screen || !meta) return;
 
         const p = toCanvasPoint(event);
+        let bx = clamp(Math.round(p.x - meta.w / 2), 0, Math.max(0, layout.width - meta.w));
+        let by = clamp(Math.round(p.y - meta.h / 2), 0, Math.max(0, layout.height - meta.h));
+
+        if (snapToGrid) {
+            bx = Math.round(bx / GRID) * GRID;
+            by = Math.round(by / GRID) * GRID;
+        }
+
         const block = {
             id: uid(),
             type,
-            x: clamp(Math.round(p.x - meta.w / 2), 0, Math.max(0, layout.width - meta.w)),
-            y: clamp(Math.round(p.y - meta.h / 2), 0, Math.max(0, layout.height - meta.h)),
+            x: bx,
+            y: by,
             w: meta.w, h: meta.h,
             props: {}
         };
@@ -417,8 +528,16 @@ const LauncherDesigner = (() => {
         screen.blocks.push(block);
         selected = block;
         markDirty();
+        pushHistory();
         renderCanvas();
         renderProps();
+    }
+
+    /** Отложенный снимок истории: при быстром наборе не плодим записи. */
+    let historyTimer = null;
+    function scheduleHistory() {
+        clearTimeout(historyTimer);
+        historyTimer = setTimeout(pushHistory, 600);
     }
 
     /* ------------------------------------------------------------ свойства */
@@ -454,6 +573,7 @@ const LauncherDesigner = (() => {
                 selected[field[0]] = clamp(v, 0, field[0] === 'w' ? layout.width : layout.height);
                 markDirty();
                 renderCanvas();
+                scheduleHistory();
             }));
         }
 
@@ -462,6 +582,7 @@ const LauncherDesigner = (() => {
             props.appendChild(propText(spec.label, selected.props[spec.key] ?? spec.def ?? '', (v) => {
                 selected.props[spec.key] = v;
                 markDirty();
+                scheduleHistory();
             }));
         }
 
@@ -475,6 +596,7 @@ const LauncherDesigner = (() => {
             screen.blocks = screen.blocks.filter((b) => b.id !== selected.id);
             selected = null;
             markDirty();
+            pushHistory();
             renderCanvas();
             renderProps();
         });
@@ -533,6 +655,7 @@ const LauncherDesigner = (() => {
             activeScreen = layout.screens[0].id;
             selected = null;
             markDirty();
+            pushHistory();
             renderScreens();
             renderCanvas();
             renderProps();
@@ -549,6 +672,10 @@ const LauncherDesigner = (() => {
         });
         el('designerSave')?.addEventListener('click', save);
         el('designerReset')?.addEventListener('click', reset);
+        el('designerUndo')?.addEventListener('click', undo);
+        el('designerRedo')?.addEventListener('click', redo);
+        el('designerDup')?.addEventListener('click', duplicateSelected);
+        el('designerGrid')?.addEventListener('change', (event) => { snapToGrid = event.target.checked; });
 
         // Приём блока, брошенного из палитры.
         el('designerCanvas')?.addEventListener('dragover', (event) => {
@@ -566,6 +693,22 @@ const LauncherDesigner = (() => {
             selected = null;
             highlight();
             renderProps();
+        });
+
+        // Горячие клавиши: undo/redo, дублирование, удаление (Esc — закрыть).
+        document.addEventListener('keydown', (event) => {
+            if (!el('designerModal')?.classList.contains('open')) return;
+
+            if (event.ctrlKey && event.key.toLowerCase() === 'z') { event.preventDefault(); undo(); return; }
+            if (event.ctrlKey && event.key.toLowerCase() === 'y') { event.preventDefault(); redo(); return; }
+            if (event.ctrlKey && event.key.toLowerCase() === 'd') { event.preventDefault(); duplicateSelected(); return; }
+
+            // Delete/Backspace — только когда фокус не в поле ввода.
+            const tag = (document.activeElement?.tagName ?? '').toLowerCase();
+            if ((event.key === 'Delete' || event.key === 'Backspace') && tag !== 'input' && tag !== 'textarea') {
+                event.preventDefault();
+                deleteSelected();
+            }
         });
     }
 

@@ -822,7 +822,7 @@ public static class TrackerEndpoints
         });
 
         // Есть ли эталонный лаунчер для сборки (иначе кнопка неактивна).
-        api.MapGet("/launcher/build", (SettingsStore store) =>
+        api.MapGet("/launcher/build", (SettingsStore store, LauncherBuildService build) =>
         {
             var current = store.Current;
             var output = LauncherBuildService.OutputPath(current);
@@ -830,19 +830,36 @@ public static class TrackerEndpoints
 
             return Results.Ok(new
             {
-                template = LauncherBuildService.TemplateExists(current),
+                template = build.TemplateExists(current),
                 exeName = current.Launcher.ExeName,
                 built = exists,
                 size = exists ? new FileInfo(output).Length : 0,
-                updated = exists ? File.GetLastWriteTime(output) : (DateTime?)null
+                updated = exists ? File.GetLastWriteTime(output) : (DateTime?)null,
+                downloading = build.Busy,
+                downloadPhase = build.Phase,
+                downloadPercent = build.Percent
             });
         });
 
+        // Скачать эталонный лаунчер с сайта (чтобы не кладывать файл вручную).
+        api.MapPost("/launcher/template", (SettingsStore store, LauncherBuildService build,
+            AuditLog audit, HttpContext ctx) =>
+        {
+            if (!build.StartTemplateDownload(store.Current.Launcher.ExeName))
+            {
+                return Results.Conflict(new { error = "Загрузка уже идёт." });
+            }
+
+            audit.Write(Actor(ctx), "launcher.template", "запущено", null);
+            return Results.Ok(new { ok = true, started = true });
+        });
+
         // Собрать exe лаунчера с вшитым конфигом.
-        api.MapPost("/launcher/build", (SettingsStore store, AuditLog audit, HttpContext ctx) =>
+        api.MapPost("/launcher/build", (SettingsStore store, LauncherBuildService build,
+            AuditLog audit, HttpContext ctx) =>
         {
             var baseUrl = $"http://127.0.0.1:{store.EffectiveWeb.Port}";
-            var result = LauncherBuildService.Build(store.Current, baseUrl);
+            var result = build.Build(store.Current, baseUrl);
 
             if (!result.Ok)
             {

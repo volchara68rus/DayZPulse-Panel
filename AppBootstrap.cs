@@ -79,6 +79,7 @@ public static class AppBootstrap
         builder.Services.AddSingleton<ItemCatalog>();
         builder.Services.AddSingleton<ModManager>();
         builder.Services.AddSingleton<PanelModService>();
+        builder.Services.AddSingleton<DayZPulse.Tracker.LauncherBuildService>();
         builder.Services.AddSingleton<ServerLogService>();
         builder.Services.AddSingleton<LoadoutService>();
         builder.Services.AddSingleton<EngineMetricsService>();
