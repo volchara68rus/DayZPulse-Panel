@@ -1130,6 +1130,7 @@
       <div class="card">
         <div class="qc-head">
           <h2><span class="ic">🚀</span>Клиентский лаунчер</h2>
+          <button class="btn ghost sm" id="launcherDesigner" type="button">🎨 Конструктор</button>
           <button class="btn ghost sm" id="launcherExport" type="button">Скачать launcher.json</button>
           <button class="btn primary sm" id="launcherBuild" type="button">Собрать лаунчер</button>
           <button class="btn primary sm" id="launcherSave" type="button">Сохранить</button>
@@ -1246,6 +1247,43 @@
             </label>
           </div>
           <div id="launcherBuildStatus" class="help" style="margin:10px 0"></div>
+
+          <div class="adv-group" style="margin-top:18px">Магазин (блок в конструкторе)</div>
+          <div class="help" style="margin:6px 0 12px">
+            Товары и услуги проекта. Показываются в блоке «Магазин» на экране лаунчера.
+          </div>
+          <div class="form-grid">
+            <label class="field"><span>Заголовок магазина</span>
+              <input type="text" id="lcShopTitle" maxlength="120" placeholder="Магазин сервера">
+            </label>
+            <label class="field"><span>Примечание</span>
+              <input type="text" id="lcShopNote" maxlength="200" placeholder="Поддержите проект">
+            </label>
+          </div>
+          <div id="lcShopItems" style="display:flex;flex-direction:column;gap:10px;margin:12px 0"></div>
+          <button class="btn ghost sm" id="lcShopAdd" type="button">+ Добавить товар</button>
+
+          <div class="adv-group" style="margin-top:18px">Поддержка (блок в конструкторе)</div>
+          <div class="help" style="margin:6px 0 12px">
+            Контакты и текст раздела «Поддержка» в лаунчере. Пусто — берутся ссылки из оформления.
+          </div>
+          <div class="form-grid">
+            <label class="field"><span>Заголовок раздела</span>
+              <input type="text" id="lcSupportTitle" maxlength="120" placeholder="Поддержка">
+            </label>
+            <label class="field"><span>Текст</span>
+              <input type="text" id="lcSupportText" maxlength="400" placeholder="Свяжитесь с администрацией">
+            </label>
+            <label class="field"><span>Discord / сообщество</span>
+              <input type="text" id="lcSupportDiscord" spellcheck="false" placeholder="https://discord.gg/...">
+            </label>
+            <label class="field"><span>Сайт</span>
+              <input type="text" id="lcSupportWebsite" spellcheck="false" placeholder="https://...">
+            </label>
+            <label class="field"><span>Донат / поддержать</span>
+              <input type="text" id="lcSupportDonate" spellcheck="false" placeholder="https://...">
+            </label>
+          </div>
 
           <div class="adv-group" style="margin-top:18px">Серверы в лаунчере</div>
           <div class="help" style="margin:6px 0 12px">
@@ -1697,6 +1735,45 @@
       </div>
 
       <div class="notes-list" id="notesList"></div>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== КОНСТРУКТОР ЛАУНЧЕРА ==================== -->
+<div class="overlay" id="designerModal">
+  <div class="modal designer-modal" role="dialog" aria-modal="true">
+    <div class="mhead">
+      <span class="ic">🎨</span>
+      <b>Конструктор лаунчера</b>
+      <span class="muted" id="designerHint" style="font-size:12px">перетащите блоки на холст; кликните — свойства справа</span>
+      <button class="x" id="designerClose" type="button" aria-label="Закрыть">×</button>
+    </div>
+
+    <div class="designer-body">
+      <!-- Палитра блоков -->
+      <div class="designer-palette" id="designerPalette">
+        <div class="designer-cap">Блоки</div>
+      </div>
+
+      <!-- Холст -->
+      <div class="designer-stage">
+        <div class="designer-screens" id="designerScreens"></div>
+        <div class="designer-canvas-wrap">
+          <div class="designer-canvas" id="designerCanvas"></div>
+        </div>
+      </div>
+
+      <!-- Свойства выбранного блока -->
+      <div class="designer-props" id="designerProps">
+        <div class="designer-cap">Свойства</div>
+        <div class="muted" style="font-size:12px;padding:8px">Блок не выбран</div>
+      </div>
+    </div>
+
+    <div class="mfoot">
+      <span class="muted" id="designerStatus" style="font-size:12px;margin-right:auto"></span>
+      <button class="btn ghost" id="designerReset" type="button">Сбросить</button>
+      <button class="btn primary" id="designerSave" type="button">Сохранить раскладку</button>
     </div>
   </div>
 </div>
@@ -2414,6 +2491,7 @@
 <script src="/assets/steam.js"></script>
 <script src="/assets/folder-picker.js"></script>
 <script src="/assets/map.js"></script>
+<script src="/assets/launcher-designer.js"></script>
 <script src="/assets/app.js"></script>
 <script src="/assets/players.js"></script>
 <script src="/assets/admins.js"></script>

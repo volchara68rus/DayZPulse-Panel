@@ -1524,3 +1524,75 @@ input.locked, input[readonly].locked{
   .pm-facts{grid-template-columns:1fr}
 }
 
+
+/* ===================== КОНСТРУКТОР ЛАУНЧЕРА ===================== */
+
+.designer-modal{max-width:1240px;width:100%}
+.designer-body{
+  display:grid;grid-template-columns:190px 1fr 260px;gap:0;height:62vh;min-height:420px;
+  border-top:1px solid var(--line);border-bottom:1px solid var(--line);
+}
+.designer-palette,.designer-props{
+  background:#0c1218;overflow-y:auto;padding:10px;display:flex;flex-direction:column;gap:6px;
+}
+.designer-palette{border-right:1px solid var(--line)}
+.designer-props{border-left:1px solid var(--line)}
+.designer-cap{
+  font-size:10.5px;font-weight:800;letter-spacing:.7px;text-transform:uppercase;
+  color:var(--txt-3);padding:2px 4px 8px;
+}
+.designer-pal-item{
+  display:flex;align-items:center;gap:8px;padding:8px 9px;border-radius:8px;cursor:grab;
+  background:#131c25;border:1px solid var(--line);font-size:12.5px;color:var(--txt-2);
+  user-select:none;
+}
+.designer-pal-item:hover{border-color:var(--acc);color:var(--txt);background:#16202b}
+.designer-pal-ic{font-size:14px;width:18px;text-align:center}
+
+.designer-stage{display:flex;flex-direction:column;min-width:0;background:#0a0e13}
+.designer-screens{
+  display:flex;gap:6px;padding:8px 10px;overflow-x:auto;border-bottom:1px solid var(--line);
+  background:#0c1218;flex:0 0 auto;
+}
+.designer-screen{
+  border:1px solid var(--line);background:#131c25;color:var(--txt-2);border-radius:8px;
+  padding:5px 11px;font-size:12px;cursor:pointer;white-space:nowrap;
+}
+.designer-screen.active{background:var(--acc);border-color:var(--acc);color:#04150a;font-weight:700}
+.designer-screen-add{border-style:dashed}
+.designer-canvas-wrap{flex:1;overflow:auto;padding:16px}
+.designer-canvas{
+  position:relative;margin:0 auto;
+  background:
+    linear-gradient(#0e141b,#0e141b),
+    repeating-linear-gradient(0deg,#0e141b 0 23px,#141c25 23px 24px),
+    repeating-linear-gradient(90deg,#0e141b 0 23px,#141c25 23px 24px);
+  border:1px solid var(--line);border-radius:6px;
+}
+.designer-block{
+  position:absolute;background:rgba(74,144,217,.10);border:1px dashed #4a6a8a;
+  border-radius:6px;cursor:move;overflow:hidden;
+}
+.designer-block.selected{border:2px solid var(--acc);background:rgba(224,53,43,.12)}
+.designer-block-label{
+  position:absolute;left:0;top:0;right:0;padding:4px 7px;font-size:11px;color:var(--txt-2);
+  pointer-events:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.designer-block-resize{
+  position:absolute;right:0;bottom:0;width:14px;height:14px;cursor:nwse-resize;
+  background:var(--acc);border-radius:4px 0 4px 0;opacity:.9;
+}
+
+.designer-prop{display:flex;flex-direction:column;gap:4px;padding:4px}
+.designer-prop span{font-size:11px;color:var(--txt-3)}
+.designer-prop input{
+  background:#131c25;border:1px solid var(--line);border-radius:6px;color:var(--txt);
+  padding:6px 8px;font-size:12.5px;width:100%;
+}
+.designer-prop-num{display:grid;grid-template-columns:1fr 70px;align-items:center}
+.designer-prop-num span{grid-column:1}
+.designer-prop-num input{grid-column:2}
+.designer-prop-head{
+  font-size:12.5px;font-weight:700;color:var(--txt);padding:4px 4px 8px;
+  border-bottom:1px solid var(--line);margin-bottom:6px;
+}

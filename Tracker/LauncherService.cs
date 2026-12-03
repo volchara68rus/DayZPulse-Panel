@@ -63,6 +63,33 @@ public static class LauncherService
                 blockedProcesses = shared.BlockedProcesses
             },
 
+            // Раскладка интерфейса: экраны и блоки (графический конструктор).
+            // Пусто — лаунчер нарисует встроенную раскладку по умолчанию.
+            layout = shared.Layout,
+
+            shop = new
+            {
+                title = shared.ShopTitle,
+                note = shared.ShopNote,
+                items = shared.ShopItems.Select(i => new
+                {
+                    name = i.Name,
+                    description = i.Description,
+                    price = i.Price,
+                    image = i.Image,
+                    url = i.Url
+                }).ToArray()
+            },
+
+            support = new
+            {
+                title = shared.SupportTitle,
+                text = shared.SupportText,
+                discord = shared.SupportDiscord,
+                website = shared.SupportWebsite,
+                donate = shared.SupportDonate
+            },
+
             servers
         };
     }

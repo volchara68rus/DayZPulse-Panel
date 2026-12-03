@@ -1,0 +1,573 @@
+/* ============================================================
+   DayZPulse — графический конструктор лаунчера.
+   Холст с сеткой, палитра готовых блоков (drag&drop), панель свойств
+   и экраны-вкладки. Пишет раскладку, по которой лаунчер рисует окно.
+   ============================================================ */
+'use strict';
+
+const LauncherDesigner = (() => {
+    // Каталог блоков — совпадает с LauncherBlockCatalog в панели/лаунчере.
+    const CATALOG = [
+        { type: 'header',     title: 'Шапка',              icon: '▤',  w: 940, h: 56 },
+        { type: 'serverList', title: 'Список серверов',    icon: '🖧', w: 940, h: 480 },
+        { type: 'news',       title: 'Новости',            icon: '📰', w: 460, h: 260 },
+        { type: 'shop',       title: 'Магазин',            icon: '🛒', w: 940, h: 480 },
+        { type: 'support',    title: 'Поддержка',          icon: '☎',  w: 940, h: 420 },
+        { type: 'checks',     title: 'Обновление файлов',  icon: '⭳',  w: 940, h: 420 },
+        { type: 'settings',   title: 'Настройки',          icon: '⚙',  w: 940, h: 420 },
+        { type: 'serverPanel',title: 'Панель сервера',     icon: '📊', w: 300, h: 120 },
+        { type: 'text',       title: 'Текст',              icon: 'T',  w: 300, h: 60 },
+        { type: 'image',      title: 'Картинка',           icon: '🖼', w: 300, h: 180 },
+        { type: 'button',     title: 'Кнопка',             icon: '🔘', w: 200, h: 44 },
+        { type: 'spacer',     title: 'Отступ',             icon: '▭',  w: 940, h: 24 }
+    ];
+
+    // Свойства, редактируемые у разных типов блоков.
+    const PROPS = {
+        news:       [{ key: 'title', label: 'Заголовок', def: 'Новости' }],
+        serverPanel:[{ key: 'title', label: 'Заголовок', def: 'Панель сервера' }],
+        text:       [{ key: 'text', label: 'Текст', def: '' }, { key: 'size', label: 'Размер шрифта', def: '9.5' }],
+        image:      [{ key: 'url', label: 'Адрес картинки', def: '' }],
+        button:     [
+            { key: 'text', label: 'Текст кнопки', def: 'Кнопка' },
+            { key: 'action', label: 'Действие (url / play)', def: 'url' },
+            { key: 'value', label: 'Ссылка (для url)', def: '' }
+        ],
+        header:     [],
+        serverList: [{ key: 'title', label: 'Заголовок раздела', def: 'СЕРВЕРЫ СООБЩЕСТВА' }],
+        shop:       [{ key: 'title', label: 'Заголовок раздела', def: 'МАГАЗИН СЕРВЕРА' }],
+        support:    [{ key: 'title', label: 'Заголовок раздела', def: 'ПОДДЕРЖКА' }],
+        checks:     [{ key: 'title', label: 'Заголовок раздела', def: 'ОБНОВЛЕНИЕ ФАЙЛОВ' }],
+        settings:   [{ key: 'title', label: 'Заголовок раздела', def: 'НАСТРОЙКИ' }],
+        spacer:     []
+    };
+
+    let layout = { width: 980, height: 664, screens: [] };
+    let activeScreen = null;
+    let selected = null;
+    let dirty = false;
+
+    let canvas, screensBar, palette, props, status;
+
+    const el = (id) => document.getElementById(id);
+
+    /* ------------------------------------------------------------ жизненный цикл */
+
+    async function open() {
+        canvas = el('designerCanvas');
+        screensBar = el('designerScreens');
+        palette = el('designerPalette');
+        props = el('designerProps');
+        status = el('designerStatus');
+
+        try {
+            const data = await api('/launcher/layout');
+            layout = normalize(data);
+        } catch (error) {
+            toast('Не удалось открыть конструктор', error.message, 'error');
+            return;
+        }
+
+        if (!layout.screens.length) {
+            layout = defaultLayout();
+        }
+
+        activeScreen = layout.screens[0].id;
+        selected = null;
+        dirty = false;
+
+        buildPalette();
+        renderScreens();
+        renderCanvas();
+        renderProps();
+
+        el('designerModal').classList.add('open');
+    }
+
+    function close() {
+        el('designerModal')?.classList.remove('open');
+    }
+
+    /** Приводит раскладку с сервера к рабочему виду (id, массивы, числа). */
+    function normalize(data) {
+        const out = { width: data?.width || 980, height: data?.height || 664, screens: [] };
+        for (const screen of data?.screens ?? []) {
+            out.screens.push({
+                id: screen.id || ('screen' + out.screens.length),
+                title: screen.title || 'Экран',
+                icon: screen.icon || '•',
+                blocks: (screen.blocks ?? []).map((b) => ({
+                    id: b.id || uid(),
+                    type: b.type || 'text',
+                    x: number(b.x), y: number(b.y),
+                    w: number(b.w, 200), h: number(b.h, 80),
+                    props: b.props ?? {}
+                }))
+            });
+        }
+        return out;
+    }
+
+    function number(value, fallback = 0) {
+        const n = Number(value);
+        return Number.isFinite(n) ? n : fallback;
+    }
+
+    function uid() {
+        return 'b' + Math.random().toString(36).slice(2, 10);
+    }
+
+    /** Встроенная раскладка — как в лаунчере по умолчанию. */
+    function defaultLayout() {
+        const screens = [
+            ['servers', 'Серверы', '🖧', 'serverList'],
+            ['update', 'Обновление', '⭳', 'checks'],
+            ['shop', 'Магазин', '🛒', 'shop'],
+            ['settings', 'Настройки', '⚙', 'settings'],
+            ['support', 'Поддержка', '☎', 'support']
+        ];
+
+        return {
+            width: 980,
+            height: 664,
+            screens: screens.map(([id, title, icon, blockType]) => ({
+                id, title, icon,
+                blocks: [
+                    { id: uid(), type: 'header', x: 0, y: 0, w: 980, h: 56, props: {} },
+                    { id: uid(), type: blockType, x: 20, y: 72, w: 940, h: 572, props: {} }
+                ]
+            }))
+        };
+    }
+
+    function currentScreen() {
+        return layout.screens.find((s) => s.id === activeScreen) ?? layout.screens[0];
+    }
+
+    /* ------------------------------------------------------------ палитра */
+
+    function buildPalette() {
+        clearChildren(palette);
+        const cap = document.createElement('div');
+        cap.className = 'designer-cap';
+        cap.textContent = 'Блоки';
+        palette.appendChild(cap);
+
+        for (const item of CATALOG) {
+            const node = document.createElement('div');
+            node.className = 'designer-pal-item';
+            node.draggable = true;
+            node.dataset.type = item.type;
+
+            const ic = document.createElement('span');
+            ic.className = 'designer-pal-ic';
+            ic.textContent = item.icon;
+
+            const label = document.createElement('span');
+            label.textContent = item.title;
+
+            node.appendChild(ic);
+            node.appendChild(label);
+
+            node.addEventListener('dragstart', (event) => {
+                event.dataTransfer.setData('text/plain', item.type);
+                event.dataTransfer.effectAllowed = 'copy';
+            });
+
+            // Клик — добавить в центр холста (альтернатива перетаскиванию).
+            node.addEventListener('click', () => addBlock(item.type));
+
+            palette.appendChild(node);
+        }
+    }
+
+    /* ------------------------------------------------------------ экраны */
+
+    function renderScreens() {
+        clearChildren(screensBar);
+
+        for (const screen of layout.screens) {
+            const tab = document.createElement('button');
+            tab.type = 'button';
+            tab.className = 'designer-screen' + (screen.id === activeScreen ? ' active' : '');
+            tab.textContent = (screen.icon ? screen.icon + ' ' : '') + screen.title;
+            tab.addEventListener('click', () => {
+                activeScreen = screen.id;
+                selected = null;
+                renderScreens();
+                renderCanvas();
+                renderProps();
+            });
+            screensBar.appendChild(tab);
+        }
+
+        const add = document.createElement('button');
+        add.type = 'button';
+        add.className = 'designer-screen designer-screen-add';
+        add.textContent = '＋ экран';
+        add.addEventListener('click', addScreen);
+        screensBar.appendChild(add);
+    }
+
+    function addScreen() {
+        const title = (prompt('Название нового экрана', 'Мой экран') ?? '').trim();
+        if (!title) return;
+
+        const id = 'screen' + Date.now().toString(36);
+        layout.screens.push({ id, title, icon: '★', blocks: [] });
+        activeScreen = id;
+        markDirty();
+        renderScreens();
+        renderCanvas();
+        renderProps();
+    }
+
+    /* ------------------------------------------------------------ холст */
+
+    function renderCanvas() {
+        if (!canvas) return;
+        canvas.style.width = layout.width + 'px';
+        canvas.style.height = layout.height + 'px';
+        clearChildren(canvas);
+
+        const screen = currentScreen();
+        if (!screen) return;
+
+        for (const block of screen.blocks) {
+            canvas.appendChild(buildBlockNode(block));
+        }
+    }
+
+    function buildBlockNode(block) {
+        const node = document.createElement('div');
+        node.className = 'designer-block' + (block.id === selected?.id ? ' selected' : '');
+        node.dataset.id = block.id;
+        node.style.left = block.x + 'px';
+        node.style.top = block.y + 'px';
+        node.style.width = block.w + 'px';
+        node.style.height = block.h + 'px';
+
+        const meta = CATALOG.find((c) => c.type === block.type);
+        const label = document.createElement('div');
+        label.className = 'designer-block-label';
+        label.textContent = (meta?.icon ?? '▭') + '  ' + (meta?.title ?? block.type);
+        node.appendChild(label);
+
+        // Ручка изменения размера (справа снизу).
+        const handle = document.createElement('div');
+        handle.className = 'designer-block-resize';
+        node.appendChild(handle);
+
+        // Перетаскивание всего блока.
+        node.addEventListener('mousedown', (event) => {
+            if (event.target === handle) return;
+            startMove(event, block, node);
+        });
+
+        // Изменение размера.
+        handle.addEventListener('mousedown', (event) => {
+            event.stopPropagation();
+            startResize(event, block, node);
+        });
+
+        node.addEventListener('click', (event) => {
+            event.stopPropagation();
+            selected = block;
+            highlight();
+            renderProps();
+        });
+
+        return node;
+    }
+
+    function highlight() {
+        for (const node of canvas.querySelectorAll('.designer-block')) {
+            node.classList.toggle('selected', node.dataset.id === selected?.id);
+        }
+    }
+
+    /** Точка на холсте в координатах раскладки. */
+    function toCanvasPoint(event) {
+        const rect = canvas.getBoundingClientRect();
+        return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+    }
+
+    function startMove(event, block, node) {
+        event.preventDefault();
+        selected = block;
+        highlight();
+        renderProps();
+
+        const start = toCanvasPoint(event);
+        const originX = block.x;
+        const originY = block.y;
+
+        const onMove = (e) => {
+            const p = toCanvasPoint(e);
+            let x = Math.round(originX + (p.x - start.x));
+            let y = Math.round(originY + (p.y - start.y));
+
+            // Притягиваем к сетке 2 px и не выпускаем за холст.
+            x = clamp(x, 0, layout.width - block.w);
+            y = clamp(y, 0, layout.height - block.h);
+
+            block.x = x;
+            block.y = y;
+            node.style.left = x + 'px';
+            node.style.top = y + 'px';
+        };
+
+        const onUp = () => {
+            document.removeEventListener('mousemove', onMove);
+            document.removeEventListener('mouseup', onUp);
+            markDirty();
+            renderProps();
+        };
+
+        document.addEventListener('mousemove', onMove);
+        document.addEventListener('mouseup', onUp);
+    }
+
+    function startResize(event, block, node) {
+        event.preventDefault();
+        selected = block;
+        highlight();
+
+        const start = toCanvasPoint(event);
+        const originW = block.w;
+        const originH = block.h;
+
+        const onMove = (e) => {
+            const p = toCanvasPoint(e);
+            let w = Math.round(originW + (p.x - start.x));
+            let h = Math.round(originH + (p.y - start.y));
+
+            w = clamp(w, 40, layout.width - block.x);
+            h = clamp(h, 24, layout.height - block.y);
+
+            block.w = w;
+            block.h = h;
+            node.style.width = w + 'px';
+            node.style.height = h + 'px';
+        };
+
+        const onUp = () => {
+            document.removeEventListener('mousemove', onMove);
+            document.removeEventListener('mouseup', onUp);
+            markDirty();
+            renderProps();
+        };
+
+        document.addEventListener('mousemove', onMove);
+        document.addEventListener('mouseup', onUp);
+    }
+
+    function clamp(value, min, max) {
+        return Math.max(min, Math.min(max, value));
+    }
+
+    /** Добавляет блок в центр холста (из палитры кликом). */
+    function addBlock(type) {
+        const meta = CATALOG.find((c) => c.type === type);
+        const screen = currentScreen();
+        if (!screen) return;
+
+        const w = meta?.w ?? 300;
+        const h = meta?.h ?? 120;
+        const block = {
+            id: uid(),
+            type,
+            x: clamp(Math.round((layout.width - w) / 2), 0, layout.width - w),
+            y: clamp(Math.round((layout.height - h) / 2), 0, layout.height - h),
+            w, h,
+            props: {}
+        };
+
+        for (const p of PROPS[type] ?? []) {
+            block.props[p.key] = p.def ?? '';
+        }
+
+        screen.blocks.push(block);
+        selected = block;
+        markDirty();
+        renderCanvas();
+        renderProps();
+    }
+
+    /** Блок, брошенный из палитры на холст. */
+    function dropBlock(type, event) {
+        const meta = CATALOG.find((c) => c.type === type);
+        const screen = currentScreen();
+        if (!screen || !meta) return;
+
+        const p = toCanvasPoint(event);
+        const block = {
+            id: uid(),
+            type,
+            x: clamp(Math.round(p.x - meta.w / 2), 0, Math.max(0, layout.width - meta.w)),
+            y: clamp(Math.round(p.y - meta.h / 2), 0, Math.max(0, layout.height - meta.h)),
+            w: meta.w, h: meta.h,
+            props: {}
+        };
+
+        for (const prop of PROPS[type] ?? []) {
+            block.props[prop.key] = prop.def ?? '';
+        }
+
+        screen.blocks.push(block);
+        selected = block;
+        markDirty();
+        renderCanvas();
+        renderProps();
+    }
+
+    /* ------------------------------------------------------------ свойства */
+
+    function renderProps() {
+        clearChildren(props);
+
+        const cap = document.createElement('div');
+        cap.className = 'designer-cap';
+        cap.textContent = 'Свойства';
+        props.appendChild(cap);
+
+        if (!selected) {
+            const hint = document.createElement('div');
+            hint.className = 'muted';
+            hint.style.padding = '8px';
+            hint.style.fontSize = '12px';
+            hint.textContent = 'Блок не выбран';
+            props.appendChild(hint);
+            return;
+        }
+
+        const meta = CATALOG.find((c) => c.type === selected.type);
+
+        const head = document.createElement('div');
+        head.className = 'designer-prop-head';
+        head.textContent = (meta?.icon ?? '▭') + '  ' + (meta?.title ?? selected.type);
+        props.appendChild(head);
+
+        // Геометрия.
+        for (const field of [['x', 'X'], ['y', 'Y'], ['w', 'Ширина'], ['h', 'Высота']]) {
+            props.appendChild(propNumber(field[1], selected[field[0]], (v) => {
+                selected[field[0]] = clamp(v, 0, field[0] === 'w' ? layout.width : layout.height);
+                markDirty();
+                renderCanvas();
+            }));
+        }
+
+        // Собственные свойства типа.
+        for (const spec of PROPS[selected.type] ?? []) {
+            props.appendChild(propText(spec.label, selected.props[spec.key] ?? spec.def ?? '', (v) => {
+                selected.props[spec.key] = v;
+                markDirty();
+            }));
+        }
+
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'btn danger sm';
+        del.style.marginTop = '10px';
+        del.textContent = 'Удалить блок';
+        del.addEventListener('click', () => {
+            const screen = currentScreen();
+            screen.blocks = screen.blocks.filter((b) => b.id !== selected.id);
+            selected = null;
+            markDirty();
+            renderCanvas();
+            renderProps();
+        });
+        props.appendChild(del);
+    }
+
+    function propText(label, value, onChange) {
+        const field = document.createElement('label');
+        field.className = 'designer-prop';
+        const span = document.createElement('span');
+        span.textContent = label;
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.value = value ?? '';
+        input.addEventListener('input', () => onChange(input.value));
+        field.appendChild(span);
+        field.appendChild(input);
+        return field;
+    }
+
+    function propNumber(label, value, onChange) {
+        const field = document.createElement('label');
+        field.className = 'designer-prop designer-prop-num';
+        const span = document.createElement('span');
+        span.textContent = label;
+        const input = document.createElement('input');
+        input.type = 'number';
+        input.value = value ?? 0;
+        input.addEventListener('input', () => onChange(Number(input.value) || 0));
+        field.appendChild(span);
+        field.appendChild(input);
+        return field;
+    }
+
+    /* ------------------------------------------------------------ сохранение */
+
+    function markDirty() {
+        dirty = true;
+        if (status) status.textContent = 'есть несохранённые изменения';
+    }
+
+    async function save() {
+        try {
+            await api('/launcher/layout', { method: 'PUT', body: layout });
+            dirty = false;
+            if (status) status.textContent = 'раскладка сохранена';
+            toast('Раскладка сохранена', 'Теперь «Собрать лаунчер» вшивает её в exe.', 'info', 6000);
+        } catch (error) {
+            toast('Не удалось сохранить', error.message, 'error');
+        }
+    }
+
+    function reset() {
+        askConfirm('Сбросить раскладку к стандартной?', () => {
+            layout = defaultLayout();
+            activeScreen = layout.screens[0].id;
+            selected = null;
+            markDirty();
+            renderScreens();
+            renderCanvas();
+            renderProps();
+        }, 'Сбросить');
+    }
+
+    /* ------------------------------------------------------------ привязка */
+
+    function bind() {
+        el('launcherDesigner')?.addEventListener('click', open);
+        el('designerClose')?.addEventListener('click', close);
+        el('designerModal')?.addEventListener('click', (event) => {
+            if (event.target.id === 'designerModal') close();
+        });
+        el('designerSave')?.addEventListener('click', save);
+        el('designerReset')?.addEventListener('click', reset);
+
+        // Приём блока, брошенного из палитры.
+        el('designerCanvas')?.addEventListener('dragover', (event) => {
+            event.preventDefault();
+            event.dataTransfer.dropEffect = 'copy';
+        });
+        el('designerCanvas')?.addEventListener('drop', (event) => {
+            event.preventDefault();
+            const type = event.dataTransfer.getData('text/plain');
+            if (type) dropBlock(type, event);
+        });
+
+        // Клик по пустому холсту снимает выделение.
+        el('designerCanvas')?.addEventListener('click', () => {
+            selected = null;
+            highlight();
+            renderProps();
+        });
+    }
+
+    return { bind, open, close, save };
+})();

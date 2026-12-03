@@ -4426,6 +4426,16 @@ async function loadLauncher() {
         check('lcSendModList', s.sendModList !== false);
         check('lcSendSystemInfo', s.sendSystemInfo !== false);
 
+        // Магазин и поддержка.
+        set('lcShopTitle', s.shopTitle);
+        set('lcShopNote', s.shopNote);
+        renderShopItems(s.shopItems ?? []);
+        set('lcSupportTitle', s.supportTitle);
+        set('lcSupportText', s.supportText);
+        set('lcSupportDiscord', s.supportDiscord);
+        set('lcSupportWebsite', s.supportWebsite);
+        set('lcSupportDonate', s.supportDonate);
+
         renderLauncherServers(data.servers ?? []);
         renderLauncherWarnings(data.warnings ?? []);
         loadLauncherBuild();
@@ -4433,6 +4443,94 @@ async function loadLauncher() {
     } catch (error) {
         toast('Настройки лаунчера недоступны', error.message, 'error');
     }
+}
+
+/** Одна строка товара магазина. */
+function shopItemRow(item = {}) {
+    const row = document.createElement('div');
+    row.className = 'srv-update';
+    row.style.flexDirection = 'column';
+    row.style.alignItems = 'stretch';
+    row.dataset.role = 'shop-item';
+
+    const grid = document.createElement('div');
+    grid.className = 'form-grid';
+
+    const field = (label, role, value, placeholder) => {
+        const f = document.createElement('label');
+        f.className = 'field';
+        const span = document.createElement('span');
+        span.textContent = label;
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.dataset.role = role;
+        input.value = value ?? '';
+        input.placeholder = placeholder ?? '';
+        f.appendChild(span);
+        f.appendChild(input);
+        return f;
+    };
+
+    grid.appendChild(field('Название', 'name', item.name, 'VIP-статус'));
+    grid.appendChild(field('Цена', 'price', item.price, '199 ₽'));
+    grid.appendChild(field('Описание', 'description', item.description, 'Что даёт'));
+    grid.appendChild(field('Картинка (URL)', 'image', item.image, 'https://...'));
+    grid.appendChild(field('Ссылка на оплату', 'url', item.url, 'https://...'));
+    row.appendChild(grid);
+
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'btn danger sm';
+    del.style.alignSelf = 'flex-start';
+    del.textContent = 'Удалить товар';
+    del.addEventListener('click', () => row.remove());
+    row.appendChild(del);
+
+    return row;
+}
+
+/** Список товаров магазина в форме. */
+function renderShopItems(items) {
+    const box = $('lcShopItems');
+    if (!box) return;
+
+    clearChildren(box);
+
+    if (!items.length) {
+        const hint = document.createElement('div');
+        hint.className = 'help';
+        hint.textContent = 'Товаров нет. Нажмите «Добавить товар».';
+        box.appendChild(hint);
+        return;
+    }
+
+    for (const item of items) {
+        box.appendChild(shopItemRow(item));
+    }
+}
+
+/** Читает товары магазина из формы. */
+function collectShopItems() {
+    const box = $('lcShopItems');
+    if (!box) return [];
+
+    const items = [];
+    for (const row of box.querySelectorAll('[data-role="shop-item"]')) {
+        const val = (role) => row.querySelector(`[data-role="${role}"]`)?.value.trim() ?? '';
+        const item = {
+            name: val('name'),
+            price: val('price'),
+            description: val('description'),
+            image: val('image'),
+            url: val('url')
+        };
+
+        if (item.name || item.description || item.url) {
+            items.push(item);
+        }
+    }
+
+    return items;
 }
 
 /** Карточки серверов: у каждого свой адрес, моды и фильтр входа. */
@@ -4633,6 +4731,17 @@ async function saveLauncher() {
         telemetryBaseUrl: $('lcTelemetryBaseUrl').value.trim(),
         sendModList: $('lcSendModList').checked,
         sendSystemInfo: $('lcSendSystemInfo').checked,
+        // Магазин и поддержка (блоки в конструкторе).
+        shopTitle: $('lcShopTitle')?.value.trim() ?? '',
+        shopNote: $('lcShopNote')?.value.trim() ?? '',
+        shopItems: collectShopItems(),
+        supportTitle: $('lcSupportTitle')?.value.trim() ?? '',
+        supportText: $('lcSupportText')?.value.trim() ?? '',
+        supportDiscord: $('lcSupportDiscord')?.value.trim() ?? '',
+        supportWebsite: $('lcSupportWebsite')?.value.trim() ?? '',
+        supportDonate: $('lcSupportDonate')?.value.trim() ?? '',
+        // Раскладку редактирует конструктор — из формы не трогаем (null).
+        layout: null,
         // Ручной список модов не редактируется в панели — сохраняем как есть.
         blockedProcesses: launcherState?.settings?.blockedProcesses ?? []
     };
@@ -4899,9 +5008,19 @@ $('launcherExport')?.addEventListener('click', () => {
     window.location.href = '/api/launcher/export';
 });
 $('launcherReportsReload')?.addEventListener('click', loadLauncherReports);
+$('lcShopAdd')?.addEventListener('click', () => {
+    const box = $('lcShopItems');
+    if (!box) return;
+    // Убираем заглушку «товаров нет».
+    if (!box.querySelector('[data-role="shop-item"]')) clearChildren(box);
+    box.appendChild(shopItemRow({}));
+});
 $('lcEnabled')?.addEventListener('change', () => {
     $('launcherBody')?.classList.toggle('hidden', !$('lcEnabled').checked);
 });
+
+// Графический конструктор лаунчера (отдельный модуль).
+LauncherDesigner.bind();
 
 $('jobSave').addEventListener('click', async () => {
     const job = {

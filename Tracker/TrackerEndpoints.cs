@@ -728,6 +728,24 @@ public static class TrackerEndpoints
         api.MapGet("/launcher", (SettingsStore store) =>
             Results.Ok(LauncherService.Describe(store.Current)));
 
+        // Раскладка интерфейса лаунчера (для графического конструктора).
+        api.MapGet("/launcher/layout", (SettingsStore store) =>
+            Results.Ok(store.Current.Launcher?.Layout ?? new LauncherLayout()));
+
+        // Сохранение раскладки из конструктора.
+        api.MapPut("/launcher/layout", (LauncherLayout layout, SettingsStore store,
+            AuditLog audit, HttpContext ctx) =>
+        {
+            store.Update(app =>
+            {
+                app.Launcher ??= new LauncherSharedSettings();
+                app.Launcher.Layout = layout;
+            });
+
+            audit.Write(Actor(ctx), "launcher.layout", $"{layout.Screens.Count} экран(ов)", null);
+            return Results.Ok(new { ok = true });
+        });
+
         // Сохранение общей части.
         api.MapPut("/launcher", (LauncherSharedSettings settings, SettingsStore store,
             AuditLog audit, HttpContext ctx) =>
@@ -745,9 +763,18 @@ public static class TrackerEndpoints
             var shared = request.Shared ?? new LauncherSharedSettings();
             var servers = request.Servers ?? [];
 
+            // Раскладку присылает только конструктор. Обычное сохранение формы
+            // её не знает — сохраняем уже собранную, иначе она бы затиралась.
+            var existingLayout = store.Current.Launcher?.Layout;
+
             store.Update(app =>
             {
                 app.Launcher = shared;
+
+                if (shared.Layout is null && existingLayout is not null)
+                {
+                    app.Launcher.Layout = existingLayout;
+                }
 
                 foreach (var entry in servers)
                 {

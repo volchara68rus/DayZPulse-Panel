@@ -276,6 +276,36 @@ public sealed class LauncherSharedSettings
 
     /// <summary>Папка, куда складывается собранный exe (по умолчанию — каталог данных).</summary>
     public string BuildDirectory { get; set; } = "";
+
+    /// <summary>
+    /// Раскладка интерфейса лаунчера (экраны и блоки). Пусто — лаунчер
+    /// использует встроенную раскладку по умолчанию.
+    /// </summary>
+    public LauncherLayout? Layout { get; set; }
+
+    // ------------------------------------------------------------------ магазин
+
+    public string ShopTitle { get; set; } = "Магазин сервера";
+    public string ShopNote { get; set; } = "";
+    public List<LauncherShopItem> ShopItems { get; set; } = [];
+
+    // --------------------------------------------------------------- поддержка
+
+    public string SupportTitle { get; set; } = "Поддержка";
+    public string SupportText { get; set; } = "";
+    public string SupportDiscord { get; set; } = "";
+    public string SupportWebsite { get; set; } = "";
+    public string SupportDonate { get; set; } = "";
+}
+
+/// <summary>Товар/услуга в магазине лаунчера.</summary>
+public sealed class LauncherShopItem
+{
+    public string Name { get; set; } = "";
+    public string Description { get; set; } = "";
+    public string Price { get; set; } = "";
+    public string Image { get; set; } = "";
+    public string Url { get; set; } = "";
 }
 
 /// <summary>
