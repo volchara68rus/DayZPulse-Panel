@@ -16,6 +16,7 @@ public sealed class ScheduleRunner
     private readonly Tracker.CommandQueue _commands;
     private readonly ServerSupervisor _supervisor;
     private readonly BackupManager _backups;
+    private readonly ServerStateStore _state;
     private readonly object _gate = new();
     private readonly Dictionary<string, DateTimeOffset> _lastRun = new(StringComparer.OrdinalIgnoreCase);
     private readonly Queue<JobExecution> _history = new();
@@ -35,20 +36,31 @@ public sealed class ScheduleRunner
     /// </summary>
     private static readonly TimeSpan DailyGrace = TimeSpan.FromMinutes(10);
 
+    /// <summary>Префикс ключа последнего запуска задачи в хранилище состояния.</summary>
+    private const string LastRunPrefix = "schedule.lastrun.";
+
     public ScheduleRunner(ILogger logger, ServerProfile profile, ServerSupervisor supervisor,
-        BackupManager backups, Tracker.CommandQueue commands)
+        BackupManager backups, Tracker.CommandQueue commands, ServerStateStore state)
     {
         _logger = logger;
         _profile = profile;
         _supervisor = supervisor;
         _backups = backups;
         _commands = commands;
+        _state = state;
         LoadState();
     }
 
     public void UpdateProfile(ServerProfile profile) => _profile = profile;
 
     public string ServerId => _profile.Id;
+
+    /// <summary>
+    /// Группа команд, отправленных расписанием. В интерфейсе такие служебные
+    /// рассылки (message/broadcast) не показываем — иначе список «Команды мода»
+    /// забивается повторяющимися строками задач.
+    /// </summary>
+    public const string CommandGroup = "schedule";
 
     public IReadOnlyList<JobExecution> History
     {
@@ -154,7 +166,7 @@ public sealed class ScheduleRunner
         var text = $"Внимание: сервер перезапустится через {minutesLeft:0} мин. Новые игроки временно не подключаются.";
 
         // 1) Сообщение игрокам — через мод (работает и без BattlEye).
-        _commands.Enqueue("broadcast", new Dictionary<string, string> { ["text"] = text });
+        _commands.Enqueue("broadcast", new Dictionary<string, string> { ["text"] = text }, CommandGroup);
 
         // 2) Закрываем вход новым игрокам: #lock — RCON-команда DayZ.
         // Сервер при перезапуске стартует заново, поэтому вход снова открыт;
@@ -227,24 +239,26 @@ public sealed class ScheduleRunner
             return false;
         }
 
-        // Время задачи уже прошло больше чем на допуск: это не «опоздание на
-        // секунды», а пропуск (панель перезапускалась). «Догонять» пачкой
-        // нельзя — иначе при каждом старте панели все суточные задачи
-        // срабатывали бы подряд (например, два перезапуска). Помечаем день
-        // отработанным и ждём следующего.
-        if (now - today > DailyGrace)
+        // Сегодня задача уже запускалась — не повторяем. Проверяем это ДО
+        // ветки «пропуск», иначе после срабатывания задача каждый опрос
+        // попадала бы в «опоздание» и переписывала отметку текущим временем
+        // (в вебе «последний запуск» показывал бы время открытия страницы).
+        if (last is not null && last.Value.Date >= now.Date)
         {
-            lock (_gate)
-            {
-                _lastRun[job.Id] = now;
-            }
-
-            SaveState();
             return false;
         }
 
-        // Сегодня уже запускали — не повторяем.
-        return last is null || last.Value.Date < now.Date;
+        // Время задачи уже прошло больше чем на допуск: это не «опоздание на
+        // секунды», а пропуск (панель перезапускалась). «Догонять» пачкой
+        // нельзя — иначе при каждом старте панели все суточные задачи
+        // срабатывали бы подряд (например, два перезапуска). Просто ждём
+        // следующего дня, отметку о реальном запуске не трогаем.
+        if (now - today > DailyGrace)
+        {
+            return false;
+        }
+
+        return true;
     }
 
     public async Task<JobExecution> RunAsync(ScheduledJob job, string actor, CancellationToken cancellationToken)
@@ -285,7 +299,7 @@ public sealed class ScheduleRunner
                     }
 
                     // Команда уходит моду через очередь трекера.
-                    _commands.Enqueue("message", new Dictionary<string, string> { ["text"] = job.Payload });
+                    _commands.Enqueue("message", new Dictionary<string, string> { ["text"] = job.Payload }, CommandGroup);
                     message = $"Отправлено моду: {job.Payload}";
                     break;
 
@@ -295,30 +309,28 @@ public sealed class ScheduleRunner
                         throw new InvalidOperationException("Не задан текст сообщения.");
                     }
 
-                    // Сообщение всем игрокам. Основной путь — мод (ванильный
-                    // RPC, работает и без BattlEye); запасной — RCON (say -1).
-                    // Дважды не шлём: иначе игроки увидят текст два раза.
+                    // Сообщение всем игрокам. Основной путь — RCON (say -1):
+                    // не зависит от мода и не засоряет очередь команд. Запасной —
+                    // мод (ванильный RPC), если RCON недоступен. Дважды не шлём.
                     var bridge = RconBridgeHost.Current;
-                    var viaMod = bridge is not null && bridge.IsModConnected(ServerId);
 
-                    if (viaMod)
-                    {
-                        _commands.Enqueue("broadcast", new Dictionary<string, string> { ["text"] = job.Payload });
-                        message = $"Сообщение отправлено (мод): {job.Payload}";
-                    }
-                    else if (bridge is not null &&
-                             await bridge.TrySendAsync(ServerId, "say -1 " + job.Payload, cancellationToken))
+                    if (bridge is not null &&
+                        await bridge.TrySendAsync(ServerId, "say -1 " + job.Payload, cancellationToken))
                     {
                         message = $"Сообщение отправлено (RCON): {job.Payload}";
                     }
+                    else if (bridge is not null && bridge.IsModConnected(ServerId))
+                    {
+                        _commands.Enqueue("broadcast", new Dictionary<string, string> { ["text"] = job.Payload }, CommandGroup);
+                        message = $"Сообщение отправлено (мод): {job.Payload}";
+                    }
                     else
                     {
-                        // Мод недоступен — ставим в очередь: уйдёт, как только
-                        // появится связь.
-                        _commands.Enqueue("broadcast", new Dictionary<string, string> { ["text"] = job.Payload });
+                        // Ни RCON, ни мод недоступны — ставим в очередь: уйдёт,
+                        // как только появится связь с модом.
+                        _commands.Enqueue("broadcast", new Dictionary<string, string> { ["text"] = job.Payload }, CommandGroup);
                         message = $"Сообщение поставлено в очередь: {job.Payload}";
                     }
-
                     break;
 
                 default:
@@ -352,35 +364,70 @@ public sealed class ScheduleRunner
         return execution;
     }
 
-    /// <summary>Состояние расписания хранится в папке сервера.</summary>
-    private string StatePath => ServerPaths.StateFile(_profile.Server, "schedule.json");
+    /// <summary>Старый JSON-файл состояния (до переноса в базу состояния).</summary>
+    private string LegacyStatePath => ServerPaths.StateFile(_profile.Server, "schedule.json");
 
     private void LoadState()
     {
         try
         {
-            if (!File.Exists(StatePath))
+            // Сначала — база состояния. Ключи там с префиксом, чтобы не
+            // пересекаться с другими отметками сервера.
+            foreach (var (key, value) in _state.All(LastRunPrefix))
             {
-                return;
-            }
-
-            var data = Json.Deserialize<Dictionary<string, DateTimeOffset>>(File.ReadAllText(StatePath));
-            if (data is null)
-            {
-                return;
-            }
-
-            lock (_gate)
-            {
-                foreach (var (key, value) in data)
+                if (!key.StartsWith(LastRunPrefix, StringComparison.OrdinalIgnoreCase))
                 {
-                    _lastRun[key] = value;
+                    continue;
+                }
+
+                if (DateTimeOffset.TryParse(value, null,
+                        System.Globalization.DateTimeStyles.RoundtripKind, out var at))
+                {
+                    _lastRun[key[LastRunPrefix.Length..]] = at;
                 }
             }
+
+            // Разовая миграция из старого schedule.json.
+            MigrateLegacyState();
         }
         catch (Exception ex)
         {
             _logger.LogDebug(ex, "[{Server}] Не удалось загрузить состояние расписания.", _profile.Name);
+        }
+    }
+
+    /// <summary>
+    /// Переносит отметки из прежнего <c>schedule.json</c> в базу состояния и
+    /// удаляет файл. Нужен один раз, при первом запуске новой версии.
+    /// </summary>
+    private void MigrateLegacyState()
+    {
+        if (!File.Exists(LegacyStatePath))
+        {
+            return;
+        }
+
+        try
+        {
+            var data = Json.Deserialize<Dictionary<string, DateTimeOffset>>(File.ReadAllText(LegacyStatePath));
+            if (data is not null)
+            {
+                lock (_gate)
+                {
+                    foreach (var (jobId, at) in data)
+                    {
+                        _lastRun[jobId] = at;
+                        _state.Set(LastRunPrefix + jobId, at.ToString("o"));
+                    }
+                }
+            }
+
+            File.Delete(LegacyStatePath);
+            _logger.LogInformation("[{Server}] Состояние расписания перенесено в базу состояния.", _profile.Name);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "[{Server}] Не удалось перенести прежнее состояние расписания.", _profile.Name);
         }
     }
 
@@ -394,9 +441,10 @@ public sealed class ScheduleRunner
                 copy = new Dictionary<string, DateTimeOffset>(_lastRun, StringComparer.OrdinalIgnoreCase);
             }
 
-            Directory.CreateDirectory(Path.GetDirectoryName(StatePath)!);
-            File.WriteAllText(StatePath,
-                JsonSerializer.Serialize(copy, new JsonSerializerOptions { WriteIndented = true }));
+            foreach (var (jobId, at) in copy)
+            {
+                _state.Set(LastRunPrefix + jobId, at.ToString("o"));
+            }
         }
         catch (Exception ex)
         {

@@ -813,6 +813,15 @@ public sealed class ServerSupervisor
             return;
         }
 
+        // Движок печатает большинство строк по два-три раза подряд (та же
+        // строка с тем же временем). Гасим такие повторы: без этого консоль
+        // наполовину состоит из дублей. Повтор через заметное время (когда
+        // строка действительно повторилась позже) показываем снова.
+        if (IsImmediateDuplicate(data))
+        {
+            return;
+        }
+
         // Служебные строки Steam/движка содержат SteamID и пути — их не
         // показываем администраторам с ограниченными правами.
         var line = _buffer.Add(stream, data, ownerOnly: IsTechnicalOutput(data));
@@ -832,6 +841,44 @@ public sealed class ServerSupervisor
 
         Output?.Invoke(this, new ServerOutputEventArgs(Id, line));
     }
+
+    // Последняя пропущенная в консоль строка и время — для подавления дублей,
+    // которыми движок повторяет один и тот же текст подряд.
+    private readonly object _dupGate = new();
+    private string? _lastOutputText;
+    private DateTimeOffset _lastOutputAt;
+
+    private static readonly TimeSpan DuplicateWindow = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// Та же строка, что и предыдущая, и пришла почти сразу — движок дублирует
+    /// вывод. Повтор через несколько секунд и позже считаем настоящим событием.
+    /// Строки нашего мода (<c>[DayZPulse…]</c>) не подавляем: под ними идёт чат
+    /// и события игроков, где одинаковый текст — это два разных сообщения.
+    /// </summary>
+    private bool IsImmediateDuplicate(string data)
+    {
+        if (data.Contains("[DayZPulse", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var now = DateTimeOffset.Now;
+
+        lock (_dupGate)
+        {
+            if (string.Equals(data, _lastOutputText, StringComparison.Ordinal) &&
+                now - _lastOutputAt < DuplicateWindow)
+            {
+                return true;
+            }
+
+            _lastOutputText = data;
+            _lastOutputAt = now;
+            return false;
+        }
+    }
+
 
     /// <summary>
     /// Служебные строки метрик движка (аналог <c>#monitor</c>), которые тот
@@ -856,23 +903,51 @@ public sealed class ServerSupervisor
     [
         "Warning", "PerfWarning", "Warn:", "Warn ", "!!!", "String ", "Stats ",
         "Updating base class", "Primary Spawner", "Secondary Spawner", "Localization",
-        "Initializing ", "pcs:", "==== ", "100 %", "Terrain ", "Loading landscape",
+        "Initializing ", "pcs:", "===", "100 %", "Terrain ", "Loading landscape",
         "Roles assigned", "Reading mission", "Atmosphere ", "Dedicated host",
         "Server description", "Hostname of server", "DayZ Console", "Config:",
         "Person  :", "player ", "<LOAD", "<RESPAWN", "charID", "playerID", "dpnid",
         "uid ", "Saved ", "CHAR_DEBUG", "Vehicle:", "Path graph", "No lifetime",
-        "Identity:", "Ban check timed out"
+        "Identity:", "Ban check timed out",
+        // Одноразовые строки старта: «Mission read.», «Connected to Steam»,
+        // «Steam policy response» — в консоли они не несут пользы и движок
+        // повторяет их по нескольку раз.
+        "Mission read", "Connected to Steam", "Steam policy response"
     ];
 
     // Подстроки шума: предупреждения геометрии, физики и сущностей.
     private static readonly string[] NoiseContains =
     [
-        "dispatches,", " items loaded.", ".pbo - ", ".ebo - ", "Warning Message:",
+        "dispatches,", " items loaded.", ".pbo - ", ".ebo - ",
         "selection faces are less then", "must be >", "Accessing static object outside landscape",
         "keep height animation", "slopelandcontact", "Unrecognized", "unknown animation source",
         "Second driver found", "is obsolete:", "doesn't exists in fire geometry", "% min:",
         "Invalid parent bone", "Bad uvSource", "Unknown hit sound", "pathgraph", "tests:",
-        "Ambient", "Building: ", "repeats:", "Config entry:"
+        "Ambient", "Building: ", "repeats:", "Config entry:",
+        // Сводка загрузки прототипов: «N containers, M points», «total pcs: N».
+        " containers, ", "total pcs:",
+        // Вход RCON-админов BattlEye: технический шум переподключений.
+        "RCon admin ",
+        // Ошибки движка при старте карты: сокет-порт, отсутствующие модели,
+        // дефолты прототипов, несохраняемые категории и события. Это не ошибки
+        // сервера, а диагностика загрузки мода/карты — в консоли бесполезна.
+        "CreateBoundSocket", "LODShape::Preload", "check prototype defaults",
+        "non-saveable", "spawns loot or dispatch"
+    ];
+
+    // Шум, в котором случайно встречается слово «error»/«warning», но который
+    // ошибкой не является. Проверяется ДО исключения для настоящих ошибок —
+    // иначе движок сыплет сотнями строк вида «Warning Message: Trying to
+    // access error value», и они просачиваются в консоль из-за слова «error».
+    // Сюда же — служебные строки запуска Steam/BattlEye и спам пресетов.
+    private static readonly string[] HardNoiseContains =
+    [
+        "Warning Message:", "Trying to access error value",
+        "Setting breakpad minidump", "SteamInternal_", "minidump",
+        "BattlEye Server: Initialized", "PRESET LOAD ERROR", "PRESET LOAD WARNING",
+        // «Localization not present: STR_…ERROR» — не ошибка, а отсутствующая
+        // строка локализации; слово «error» в имени ключа ловило ложное исключение.
+        "Localization not present", "not present: STR_"
     ];
 
     /// <summary>
@@ -886,15 +961,27 @@ public sealed class ServerSupervisor
     {
         var body = StripTimestamp(text);
 
+        // После снятия префикса времени ничего не осталось — движок напечатал
+        // «пустую» строку-разделитель с одним таймстампом. В консоли она лишняя.
         if (body.Length == 0)
         {
-            return false;
+            return true;
         }
 
         // Наш мод — всегда показываем, что бы там ни было.
         if (body.Contains("[DayZPulse", StringComparison.OrdinalIgnoreCase))
         {
             return false;
+        }
+
+        // Явный шум, который может содержать слово «error»/«warning» в тексте.
+        // Проверяем раньше настоящих ошибок, иначе такие строки проскакивают.
+        foreach (var needle in HardNoiseContains)
+        {
+            if (body.Contains(needle, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
         }
 
         // Настоящие ошибки важны — их в консоли оставляем.
@@ -1202,6 +1289,15 @@ public sealed class ServerSupervisor
                     _status = _status with { AutoRestartArmed = false, AutoRestartsInWindow = _restartHistory.Count };
                 }
 
+                // Сервер уже поднялся сам (например, его запустил пользователь
+                // или внешний супервизор, пока шла задержка) — перезапуск не
+                // нужен, это не ошибка.
+                if (IsRunning)
+                {
+                    AddSystemLine("Автоперезапуск не требуется: сервер уже работает.");
+                    return;
+                }
+
                 AddSystemLine("Выполняется автоперезапуск сервера.");
                 await StartAsync("автоперезапуск", cts.Token);
             }
@@ -1380,7 +1476,16 @@ public sealed class ServerSupervisor
                 if (!intentional)
                 {
                     RaiseStateChanged(previousState);
-                    MaybeAutoRestart(options);
+
+                    // В Linux перезапуск после сбоя делает сам systemd
+                    // (Restart=on-failure). Панель не вмешивается — иначе две
+                    // системы поднимают сервер, и одна падает с «Сервер уже
+                    // запущен». Просто сообщаем состояние; если systemd поднимет
+                    // сервер, следующий опрос это увидит.
+                    if (!unit.ManagesRestart)
+                    {
+                        MaybeAutoRestart(options);
+                    }
                 }
                 else
                 {

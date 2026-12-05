@@ -376,7 +376,7 @@ public sealed class SettingsStore
 
             foreach (var job in profile.Schedule)
             {
-                if (job.Type is not ("start" or "stop" or "restart" or "backup" or "command"))
+                if (job.Type is not ("start" or "stop" or "restart" or "backup" or "command" or "message"))
                 {
                     throw new ArgumentException($"Неизвестный тип задачи расписания: {job.Type}", nameof(settings));
                 }

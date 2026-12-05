@@ -84,6 +84,8 @@
           <span class="ic">⚑</span>Служба<span class="menu-dot hidden" id="sysMenuUpdateBadge">обновление</span></button>
         <button type="button" data-view="settings" data-tip="Настройки" role="menuitem">
           <span class="ic">☰</span>Настройки</button>
+        <button type="button" data-view="api" data-tip="API" role="menuitem">
+          <span class="ic">{}</span>API</button>
         <button type="button" data-view="security" data-tip="Безопасность" role="menuitem">
           <span class="ic">⛨</span>Безопасность</button>
       </div>
@@ -1118,10 +1120,44 @@
       </div>
       <div class="card">
         <h2><span class="ic">≡</span>История выполнения</h2>
-        <table class="table">
-          <thead><tr><th>Время</th><th>Задача</th><th>Тип</th><th>Результат</th><th>Сообщение</th></tr></thead>
-          <tbody id="jobHistory"></tbody>
-        </table>
+        <div class="scroll-box">
+          <table class="table">
+            <thead><tr><th>Время</th><th>Задача</th><th>Тип</th><th>Результат</th><th>Сообщение</th></tr></thead>
+            <tbody id="jobHistory"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== API ==================== -->
+    <section class="view" id="view-api">
+      <div class="card" style="margin-bottom:16px">
+        <h2><span class="ic">{}</span>HTTP API панели</h2>
+        <div class="row between" style="margin-bottom:14px">
+          <span class="muted" style="font-size:12.5px">
+            Полный список эндпоинтов берётся прямо из кода панели — всегда актуален.
+          </span>
+          <div class="row" style="gap:8px">
+            <input type="text" id="apiSearch" placeholder="Поиск по пути…" style="min-width:220px">
+            <button class="btn ghost sm" id="apiReload" type="button">Обновить</button>
+          </div>
+        </div>
+        <div class="help" style="margin-bottom:12px">
+          Вход в панель: сессионная cookie <span class="mono">dayzpulse_session</span>. Изменяющие
+          запросы (кроме GET/HEAD) требуют заголовок <span class="mono">X-CSRF-Token</span> со
+          значением cookie <span class="mono">dayzpulse_csrf</span>. Ответы — JSON. У каждого
+          эндпоинта ниже показаны <span class="mono">path</span>, <span class="mono">query</span> и
+          <span class="mono">body</span>-ключи (со знаком <span class="mono">?</span> — необязательные).
+        </div>
+        <span class="muted" id="apiCount" style="font-size:12px"></span>
+      </div>
+      <div class="card">
+        <div class="scroll-box">
+          <table class="table">
+            <thead><tr><th style="width:90px">Метод</th><th>Путь и параметры</th><th style="width:130px">Группа</th><th style="width:100px">Вход</th></tr></thead>
+            <tbody id="apiRows"></tbody>
+          </table>
+        </div>
       </div>
     </section>
 
@@ -1754,7 +1790,8 @@
       <button class="btn ghost sm" id="designerUndo" type="button" title="Отменить (Ctrl+Z)">↶ Отменить</button>
       <button class="btn ghost sm" id="designerRedo" type="button" title="Повторить (Ctrl+Y)">↷ Повторить</button>
       <button class="btn ghost sm" id="designerDup" type="button" title="Дублировать выбранный (Ctrl+D)">⧉ Дублировать</button>
-      <label class="check" style="margin-left:8px"><input type="checkbox" id="designerGrid" checked> Привязка к сетке</label>
+      <button class="btn primary sm" id="designerPreview" type="button" title="Живой предпросмотр">👁 Предпросмотр</button>
+      <label class="check" style="margin-left:auto"><input type="checkbox" id="designerGrid" checked> Привязка к сетке</label>
     </div>
 
     <div class="designer-body">
@@ -1782,6 +1819,21 @@
       <span class="muted" id="designerStatus" style="font-size:12px;margin-right:auto"></span>
       <button class="btn ghost" id="designerReset" type="button">Сбросить</button>
       <button class="btn primary" id="designerSave" type="button">Сохранить раскладку</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== ПРЕДПРОСМОТР ЛАУНЧЕРА ==================== -->
+<div class="overlay" id="designerPreviewModal">
+  <div class="modal preview-modal" role="dialog" aria-modal="true">
+    <div class="mhead">
+      <span class="ic">👁</span>
+      <b>Предпросмотр лаунчера</b>
+      <span class="muted" id="previewHint" style="font-size:12px">как будет выглядеть</span>
+      <button class="x" id="previewClose" type="button" aria-label="Закрыть">×</button>
+    </div>
+    <div class="preview-stage">
+      <div class="preview-window" id="previewWindow"></div>
     </div>
   </div>
 </div>

@@ -45,8 +45,12 @@ public sealed class ServerRuntime
         AdminLogs = new AdminLogService(
             loggerFactory.CreateLogger<AdminLogService>(), settings, profile, Tracker);
 
+        // Хранилище изменяемых отметок сервера (последние запуски задач и т.п.).
+        // Раньше это был перезаписываемый целиком schedule.json.
+        State = new ServerStateStore(ServerPaths.StateFile(profile.Server, "state.db"));
+
         Schedule = new ScheduleRunner(
-            loggerFactory.CreateLogger($"Schedule[{profile.Id}]"), profile, Supervisor, Backups, Commands);
+            loggerFactory.CreateLogger($"Schedule[{profile.Id}]"), profile, Supervisor, Backups, Commands, State);
     }
 
     public ServerProfile Profile { get; private set; }
@@ -72,6 +76,7 @@ public sealed class ServerRuntime
     public ConfigFileManager Configs { get; }
     public BackupManager Backups { get; }
     public ScheduleRunner Schedule { get; }
+    public ServerStateStore State { get; }
 
     public ServerSettings ServerSettings => Profile.Server;
     public TrackerSettings TrackerSettings => Profile.Tracker;

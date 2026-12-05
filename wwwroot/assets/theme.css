@@ -249,6 +249,26 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--acc);box
 .empty-state .big{font-size:40px;margin-bottom:12px}
 .empty-state b{display:block;color:var(--txt-2);font-size:14px;margin-bottom:4px}
 
+/* Прокручиваемый блок: длинные списки (история расписания, API) не растягивают
+   страницу, а листаются внутри карточки. Шапка таблицы остаётся на месте. */
+.scroll-box{max-height:360px;overflow:auto;border-radius:8px}
+.scroll-box .table th{position:sticky;top:0;z-index:2;background:#141b23}
+.scroll-box .table thead th{border-bottom:1px solid var(--line)}
+.scroll-box::-webkit-scrollbar{width:9px;height:9px}
+.scroll-box::-webkit-scrollbar-thumb{background:#2b3644;border-radius:5px}
+.scroll-box::-webkit-scrollbar-track{background:transparent}
+
+/* Параметры эндпоинта на странице «API»: маленькие чипы под путём. */
+.api-params{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}
+.api-param{display:inline-flex;align-items:center;gap:5px;font-family:var(--mono);
+  font-size:11.5px;background:#0f151c;border:1px solid var(--line);border-radius:6px;padding:2px 7px}
+.api-param-kind{font-size:9.5px;text-transform:uppercase;letter-spacing:.4px;font-weight:700;opacity:.85}
+.api-param-path{color:var(--amber)}
+.api-param-query{color:var(--blue)}
+.api-param-body{color:var(--violet)}
+.api-param-name{color:var(--txt)}
+.api-param-type{color:var(--txt-3)}
+
 /* ===================== ХЕЛПЕРЫ ===================== */
 .row{display:flex;gap:16px;flex-wrap:wrap;align-items:center}
 .row.between{justify-content:space-between}

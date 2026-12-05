@@ -9,7 +9,7 @@
 const CSRF_COOKIE = 'dayzpulse_csrf';
 const CSRF_HEADER = 'X-CSRF-Token';
 const VIEWS = ['servers', 'dashboard', 'console', 'configs', 'mods', 'logs', 'players', 'livemap', 'chat', 'anticheat',
-    'backups', 'schedule', 'launcher', 'service', 'settings', 'security'];
+    'backups', 'schedule', 'launcher', 'service', 'settings', 'api', 'security'];
 
 const TITLES = {
     servers: ['Все серверы', 'список серверов DayZ'],
@@ -27,6 +27,7 @@ const TITLES = {
     launcher: ['Лаунчер', 'конфиг клиентского лаунчера'],
     service: ['Служба', 'системная служба и приложение'],
     settings: ['Настройки', 'параметры панели и сервера'],
+    api: ['API', 'справочник HTTP-эндпоинтов'],
     security: ['Безопасность', 'владелец, защита и аудит']
 };
 
@@ -778,6 +779,7 @@ function refreshCurrentView() {
         case 'schedule': loadSchedule(); break;
         case 'launcher': loadLauncher(); break;
         case 'settings': loadSettings(); break;
+        case 'api': loadApiDocs(); break;
         case 'players': if (typeof Players !== 'undefined') { Players.loadConfig(); Players.loadLive(); Players.loadDatabase(); } break;
         case 'livemap': if (typeof Players !== 'undefined') { Players.reset(); Players.start(); } break;
         case 'chat': Players?.loadChat(); break;
@@ -1192,6 +1194,7 @@ function loadCurrentView() {
     if (name === 'launcher') loadLauncher();
     if (name === 'service') { loadService(); loadPanelUpdate(); }
     if (name === 'settings') loadSettings();
+    if (name === 'api') loadApiDocs();
     if (name === 'security') { loadSecurity(); loadAudit(); }
     if (name === 'players') { Players.start(); Players.loadConfig(); Players.loadDatabase(); if (typeof Loadouts !== 'undefined') Loadouts.load(); }
     if (name === 'livemap') { Players.start(); Players.loadLive(); }
@@ -4909,6 +4912,120 @@ const LAUNCHER_ACTIONS = {
     system: 'сведения о системе'
 };
 
+/** Загружает и рисует справочник HTTP-эндпоинтов панели. */
+let apiDocsCache = null;
+
+async function loadApiDocs() {
+    const tbody = $('apiRows');
+    if (!tbody) return;
+
+    try {
+        if (!apiDocsCache) {
+            apiDocsCache = await api('/api-docs');
+        }
+
+        renderApiDocs(apiDocsCache);
+    } catch (error) {
+        clearChildren(tbody);
+        const tr = document.createElement('tr');
+        const td = cell('Не удалось загрузить список: ' + error.message, 'muted');
+        td.colSpan = 4;
+        tr.appendChild(td);
+        tbody.appendChild(tr);
+    }
+}
+
+function renderApiDocs(data) {
+    const tbody = $('apiRows');
+    if (!tbody) return;
+
+    const filter = ($('apiSearch')?.value ?? '').trim().toLowerCase();
+    const endpoints = (data.endpoints ?? []).filter((e) =>
+        !filter || e.path.toLowerCase().includes(filter) || e.method.toLowerCase().includes(filter));
+
+    clearChildren(tbody);
+
+    if (!endpoints.length) {
+        const tr = document.createElement('tr');
+        const td = cell(filter ? 'Ничего не найдено.' : 'Список пуст.', 'muted');
+        td.colSpan = 4;
+        tr.appendChild(td);
+        tbody.appendChild(tr);
+    }
+
+    for (const e of endpoints) {
+        const tr = document.createElement('tr');
+
+        const method = document.createElement('td');
+        const tag = document.createElement('span');
+        tag.className = 'tag ' + (e.method === 'GET' ? 'on' : 'off');
+        tag.textContent = e.method;
+        method.appendChild(tag);
+        tr.appendChild(method);
+
+        // Путь + параметры: путь (path), строка запроса, тело.
+        const info = document.createElement('td');
+
+        const pathLine = document.createElement('div');
+        pathLine.className = 'mono';
+        pathLine.style.fontSize = '12.5px';
+        pathLine.textContent = e.path;
+        info.appendChild(pathLine);
+
+        const params = e.params ?? [];
+        const body = e.body ?? [];
+
+        if (params.length || body.length) {
+            const detail = document.createElement('div');
+            detail.className = 'api-params';
+
+            for (const p of params) {
+                detail.appendChild(apiParamNode(p.name, p.in, p.type, p.required));
+            }
+
+            for (const p of body) {
+                detail.appendChild(apiParamNode(p.name, 'body', p.type, p.required));
+            }
+
+            info.appendChild(detail);
+        }
+
+        tr.appendChild(info);
+        tr.appendChild(cell(e.category, 'muted'));
+        tr.appendChild(cell(e.auth ? 'нужен' : 'без входа', e.auth ? '' : 'muted'));
+
+        tbody.appendChild(tr);
+    }
+
+    setText('apiCount', `Показано ${endpoints.length} из ${data.count ?? endpoints.length}`);
+}
+
+/** Строка параметра эндпоинта: имя, где (path/query/body), тип. */
+function apiParamNode(name, where, type, required) {
+    const node = document.createElement('span');
+    node.className = 'api-param';
+
+    const kind = document.createElement('span');
+    kind.className = 'api-param-kind api-param-' + where;
+    kind.textContent = where === 'path' ? 'path' : where === 'body' ? 'body' : 'query';
+    node.appendChild(kind);
+
+    const label = document.createElement('span');
+    label.className = 'api-param-name';
+    label.textContent = name + (required ? '' : '?');
+    node.appendChild(label);
+
+    const t = document.createElement('span');
+    t.className = 'api-param-type';
+    t.textContent = type;
+    node.appendChild(t);
+
+    return node;
+}
+
+$('apiSearch')?.addEventListener('input', () => { if (apiDocsCache) renderApiDocs(apiDocsCache); });
+$('apiReload')?.addEventListener('click', () => { apiDocsCache = null; loadApiDocs(); });
+
 async function loadSchedule() {
     try {
         const data = await api(sp('/schedule'));
@@ -4930,10 +5047,37 @@ async function loadSchedule() {
             tr.appendChild(cell(job.mode === 'daily' ? `ежедневно в ${job.time}` : `каждые ${job.intervalMinutes} мин`));
 
             const enabled = document.createElement('td');
-            const tag = document.createElement('span');
-            tag.className = 'tag ' + (job.enabled ? 'on' : 'off');
-            tag.textContent = job.enabled ? 'вкл' : 'выкл';
-            enabled.appendChild(tag);
+            const toggle = document.createElement('button');
+            toggle.type = 'button';
+            toggle.className = 'tag ' + (job.enabled ? 'on' : 'off');
+            toggle.title = job.enabled ? 'Выключить задачу' : 'Включить задачу';
+            toggle.style.cursor = 'pointer';
+            toggle.style.border = '1px solid transparent';
+            toggle.textContent = job.enabled ? 'вкл' : 'выкл';
+            toggle.addEventListener('click', async () => {
+                toggle.disabled = true;
+                try {
+                    await api(sp(`/schedule/${job.id}`), {
+                        method: 'PUT',
+                        body: {
+                            id: job.id,
+                            name: job.name,
+                            type: job.type,
+                            mode: job.mode,
+                            time: job.time,
+                            intervalMinutes: job.intervalMinutes,
+                            payload: job.payload,
+                            lockLeadMinutes: job.lockLeadMinutes,
+                            enabled: !job.enabled
+                        }
+                    });
+                    loadSchedule();
+                } catch (error) {
+                    toast('Не удалось изменить задачу', error.message, 'error');
+                    toggle.disabled = false;
+                }
+            });
+            enabled.appendChild(toggle);
             tr.appendChild(enabled);
 
             tr.appendChild(cell(job.lastRun ? formatTime(job.lastRun) : '—'));
@@ -4947,7 +5091,7 @@ async function loadSchedule() {
             run.textContent = 'Выполнить';
             run.addEventListener('click', async () => {
                 try {
-                    const execution = await api(`/schedule/${job.id}/run`, { method: 'POST' });
+                    const execution = await api(sp(`/schedule/${job.id}/run`), { method: 'POST' });
                     toast('Задача выполнена', execution.message, execution.success ? 'info' : 'error', 7000);
                     loadSchedule();
                 } catch (error) {

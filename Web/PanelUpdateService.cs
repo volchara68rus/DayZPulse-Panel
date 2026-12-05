@@ -657,9 +657,18 @@ public sealed class PanelUpdateService
     }
 
     /// <summary>
-    /// Помощник обновления для Linux: ждёт выхода процесса панели, копирует
-    /// изменившиеся файлы из staging в каталог установки и перезапускает службу
-    /// systemd (если она есть) либо запускает панель заново напрямую.
+    /// Помощник обновления для Linux: останавливает службу панели, копирует
+    /// изменившиеся файлы из staging в каталог установки и запускает службу
+    /// заново (либо поднимает панель напрямую, если она запущена не systemd).
+    ///
+    /// КРИТИЧНО: помощник обязан жить ВНЕ cgroup панели. Если запустить его
+    /// дочерним процессом, он попадает в cgroup юнита <c>dayzpulse.service</c>,
+    /// а systemd при выходе панели (KillMode по умолчанию — control-group)
+    /// убивает всю cgroup вместе с помощником — тот не успевает подменить файлы,
+    /// и обновление «зависает». Поэтому запускаем его отдельным юнитом через
+    /// <c>systemd-run</c>. Прямое копирование поверх работающей сборки тоже
+    /// недопустимо: .NET держит файл в памяти, и запись в тот же inode роняет
+    /// процесс (SEGV). Скрипт сперва гасит службу, потом подменяет файлы.
     /// </summary>
     private static void ScheduleApplyAndRestartLinux(string[] files)
     {
@@ -669,7 +678,7 @@ public sealed class PanelUpdateService
             InstallDirectory,
             AppPaths.BaseDirectory,
             Environment.ProcessId,
-            DayZPulse.Service.ServiceHost.Name);
+            DayZPulse.Platform.PlatformInfo.ServiceUnitName);
 
         var path = Path.Combine(Path.GetTempPath(), $"dayzpulse-apply-{Guid.NewGuid():n}.sh");
         File.WriteAllText(path, script, new System.Text.UTF8Encoding(false));
@@ -689,6 +698,22 @@ public sealed class PanelUpdateService
             // chmod недоступен — запустим через sh.
         }
 
+        // Отдельный transient-юнит: помощник не гибнет вместе с cgroup панели
+        // и может спокойно погасить/поднять службу.
+        var systemdRun = ResolveExecutable("systemd-run");
+        if (systemdRun is not null)
+        {
+            var unit = "dayzpulse-update-" + Guid.NewGuid().ToString("n")[..12];
+            if (TryStartDetached(systemdRun, ["--collect", "--quiet",
+                    "--unit=" + unit, "/bin/sh", path]))
+            {
+                return;
+            }
+        }
+
+        // Нет systemd-run (не systemd или нет прав) — прежний путь: запуск
+        // дочерним процессом. В этом случае панель, скорее всего, запущена не
+        // службой, и помощник её переживёт.
         System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
         {
             FileName = "/bin/sh",
@@ -696,6 +721,61 @@ public sealed class PanelUpdateService
             UseShellExecute = false,
             CreateNoWindow = true
         });
+    }
+
+    /// <summary>
+    /// Абсолютный путь к исполняемому файлу по списку типовых каталогов.
+    /// Нужен, чтобы не зависеть от переменной PATH процесса-службы.
+    /// </summary>
+    private static string? ResolveExecutable(string name)
+    {
+        foreach (var dir in new[] { "/usr/bin", "/bin", "/usr/sbin", "/sbin", "/usr/local/bin" })
+        {
+            var candidate = Path.Combine(dir, name);
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Запускает процесс, не бросая исключение; false — команды нет. Ждёт
+    /// завершения процесса-лаунчера (например, <c>systemd-run</c> регистрирует
+    /// юнит и сразу выходит), чтобы помощник успел встать в очередь systemd до
+    /// начала остановки панели.
+    /// </summary>
+    private static bool TryStartDetached(string fileName, string[] args)
+    {
+        try
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = fileName,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+
+            foreach (var arg in args)
+            {
+                psi.ArgumentList.Add(arg);
+            }
+
+            using var process = System.Diagnostics.Process.Start(psi);
+            if (process is null)
+            {
+                return false;
+            }
+
+            try { process.WaitForExit(5000); } catch { /* уже вышел */ }
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     /// <summary>
@@ -711,11 +791,36 @@ public sealed class PanelUpdateService
 
         var sb = new System.Text.StringBuilder();
         sb.AppendLine("#!/bin/sh");
-        sb.AppendLine("# Дождаться выхода панели, подменить файлы и перезапустить службу.");
+        sb.AppendLine("# Помощник самообновления: погасить службу, подменить файлы, поднять заново.");
+        sb.AppendLine();
+        sb.AppendLine($"UNIT=\"{serviceName}\"");
+        sb.AppendLine("HAVE_SYSTEMD=0");
+        sb.AppendLine("if command -v systemctl >/dev/null 2>&1 && systemctl list-unit-files 2>/dev/null | grep -q \"^${UNIT}\\.service\"; then");
+        sb.AppendLine("  HAVE_SYSTEMD=1");
+        sb.AppendLine("fi");
         sb.AppendLine();
 
-        // Ждём завершения процесса по PID (до ~2 минут).
-        sb.AppendLine($"n=0");
+        // ВАЖНО: службу гасим ДО подмены. Иначе:
+        //   • Restart=always поднимет панель обратно со старым кодом;
+        //   • запись в работающую сборку (DayZPulse.dll) роняет .NET (SEGV).
+        // Явный stop отменяет автоперезапуск — панель не вернётся, пока мы не
+        // позовём start в конце. Ждём, пока юнит реально не станет неактивным
+        // (а не просто уйдёт старый PID): при Restart=always systemd мог успеть
+        // поднять процесс заново с новым PID, и подмена по старому inode снова
+        // уронила бы панель.
+        sb.AppendLine("if [ \"$HAVE_SYSTEMD\" = \"1\" ]; then");
+        sb.AppendLine("  systemctl stop \"$UNIT\" 2>/dev/null");
+        sb.AppendLine("  n=0");
+        sb.AppendLine("  while systemctl is-active --quiet \"$UNIT\" 2>/dev/null; do");
+        sb.AppendLine("    n=$((n+1))");
+        sb.AppendLine("    [ $n -ge 60 ] && break");
+        sb.AppendLine("    sleep 1");
+        sb.AppendLine("  done");
+        sb.AppendLine("fi");
+        sb.AppendLine();
+
+        // Дополнительно ждём завершения процесса панели по PID (до ~2 минут).
+        sb.AppendLine("n=0");
         sb.AppendLine($"while kill -0 {pid} 2>/dev/null; do");
         sb.AppendLine("  n=$((n+1))");
         sb.AppendLine("  [ $n -ge 120 ] && break");
@@ -730,14 +835,16 @@ public sealed class PanelUpdateService
             sb.AppendLine($"cp -f \"{staging}/{clean}\" \"{target}/{clean}\" 2>/dev/null");
         }
 
+        // Сохраняем право на запуск у основного файла.
+        sb.AppendLine($"chmod 755 \"{target}/DayZPulse\" 2>/dev/null");
         sb.AppendLine();
         sb.AppendLine($"rm -rf \"{staging}\" 2>/dev/null");
         sb.AppendLine();
 
-        // Перезапуск: если панель работает службой systemd — через systemctl,
-        // иначе запускаем тот же исполняемый файл заново.
-        sb.AppendLine("if command -v systemctl >/dev/null 2>&1 && systemctl list-unit-files | grep -q '^" + serviceName + "\\.service'; then");
-        sb.AppendLine($"  systemctl restart {serviceName}");
+        // Перезапуск: служба через systemctl, иначе — прямой запуск панели.
+        sb.AppendLine("if [ \"$HAVE_SYSTEMD\" = \"1\" ]; then");
+        sb.AppendLine("  systemctl reset-failed \"$UNIT\" 2>/dev/null");
+        sb.AppendLine("  systemctl start \"$UNIT\"");
         sb.AppendLine("else");
         sb.AppendLine($"  nohup \"{target}/DayZPulse\" --service --no-browser --data-dir=\"{dataDir}\" >/dev/null 2>&1 &");
         sb.AppendLine("fi");

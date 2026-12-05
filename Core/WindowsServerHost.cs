@@ -35,6 +35,12 @@ public sealed class WindowsServerHost : IServerHost
     /// <summary>Для Windows «хост на диске» — всегда есть (это сам exe сервера).</summary>
     public bool Exists => !string.IsNullOrWhiteSpace(ServerPaths.Executable(Options));
 
+    /// <summary>
+    /// В Windows внешнего супервизора нет, поэтому перезапуск после сбоя
+    /// планирует сама панель.
+    /// </summary>
+    public bool ManagesRestart => false;
+
     // Для Windows отдельного «файла юнита» нет — установка не требуется.
     public Task EnsureInstalledAsync(CancellationToken ct) => Task.CompletedTask;
     public Task ResetFailedAsync(CancellationToken ct) => Task.CompletedTask;

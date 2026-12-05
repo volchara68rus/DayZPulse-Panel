@@ -2043,7 +2043,11 @@ const Players = (() => {
             const body = el('commandRowsLogs');
             clear(body);
 
-            if (!commands.length) {
+            // Служебные рассылки расписания (сообщения игрокам) не показываем —
+            // иначе список забивается повторяющимися строками задач.
+            const visible = commands.filter((c) => c.group !== 'schedule');
+
+            if (!visible.length) {
                 const tr = document.createElement('tr');
                 const td = cell('Команд не было.', 'muted');
                 td.colSpan = 6;
@@ -2055,7 +2059,7 @@ const Players = (() => {
             const statusText = { pending: 'в очереди', dispatched: 'выдана моду', done: 'выполнена', failed: 'ошибка', expired: 'просрочена', cancelled: 'отменена' };
             const statusTag = { pending: 'info', dispatched: 'warn', done: 'on', failed: 'off', expired: 'off', cancelled: 'off' };
 
-            for (const entry of commands) {
+            for (const entry of visible) {
                 const tr = document.createElement('tr');
                 tr.appendChild(cell(entry.id));
                 tr.appendChild(cell(entry.action));

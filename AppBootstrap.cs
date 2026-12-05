@@ -316,6 +316,7 @@ public static class AppBootstrap
         app.MapDayZPulseApi();
         app.MapSteamEndpoints();
         app.MapTrackerEndpoints();
+        app.MapApiDocs();
         app.Map("/ws/console", ConsoleHub.Endpoint);
         app.Map("/ws/events", LiveHub.Endpoint);
 

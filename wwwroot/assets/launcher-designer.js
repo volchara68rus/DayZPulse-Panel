@@ -662,6 +662,200 @@ const LauncherDesigner = (() => {
         }, 'Сбросить');
     }
 
+    /* ------------------------------------------------------------ предпросмотр */
+
+    /**
+     * Живой предпросмотр: рисует окно лаунчера по текущей раскладке — так, как
+     * его показал бы сам лаунчер. Каждый блок повторяет своё «зашитое»
+     * поведение (список серверов, магазин, новости и т.д.).
+     */
+    function openPreview() {
+        const win = el('previewWindow');
+        if (!win) return;
+
+        if (!layout.screens.length) {
+            return;
+        }
+
+        clearChildren(win);
+        win.style.width = layout.width + 'px';
+        win.style.height = layout.height + 'px';
+
+        // Панель экранов слева (как в лаунчере) + активный экран справа.
+        const sidebar = document.createElement('div');
+        sidebar.className = 'pv-side';
+
+        const body = document.createElement('div');
+        body.className = 'pv-body';
+        body.style.width = layout.width + 'px';
+        body.style.height = layout.height + 'px';
+
+        const title = document.createElement('div');
+        title.className = 'pv-title';
+        title.textContent = 'МЕНЮ';
+        sidebar.appendChild(title);
+
+        const screensBox = document.createElement('div');
+        screensBox.className = 'pv-screens';
+        sidebar.appendChild(screensBox);
+
+        const src = (typeof launcherState !== 'undefined' && launcherState?.settings) ? launcherState.settings : {};
+        const servers = (typeof launcherState !== 'undefined' && launcherState?.servers) ? launcherState.servers : [];
+
+        layout.screens.forEach((screen, index) => {
+            const item = document.createElement('div');
+            item.className = 'pv-screen-item' + (index === 0 ? ' active' : '');
+            item.textContent = (screen.icon ? screen.icon + ' ' : '') + screen.title;
+            screensBox.appendChild(item);
+
+            item.addEventListener('click', () => {
+                screensBox.querySelectorAll('.pv-screen-item').forEach((n) => n.classList.remove('active'));
+                item.classList.add('active');
+                renderPreviewScreen(body, screen, src, servers);
+            });
+        });
+
+        win.appendChild(sidebar);
+        win.appendChild(body);
+
+        if (layout.screens.length > 0) {
+            renderPreviewScreen(body, layout.screens[0], src, servers);
+        }
+
+        el('previewHint').textContent =
+            `${layout.width}×${layout.height} · экранов: ${layout.screens.length}`;
+
+        el('designerPreviewModal').classList.add('open');
+    }
+
+    /** Рисует один экран раскладки в превью. */
+    function renderPreviewScreen(body, screen, src, servers) {
+        clearChildren(body);
+
+        for (const block of screen.blocks) {
+            const node = renderPreviewBlock(block, src, servers);
+            if (node) body.appendChild(node);
+        }
+    }
+
+    /** Рисует один блок в стиле лаунчера (только вид, без действий). */
+    function renderPreviewBlock(block, src, servers) {
+        const node = document.createElement('div');
+        node.className = 'pv-block';
+        node.style.left = block.x + 'px';
+        node.style.top = block.y + 'px';
+        node.style.width = block.w + 'px';
+        node.style.height = block.h + 'px';
+
+        const p = block.props ?? {};
+
+        switch (block.type) {
+            case 'header':
+                node.innerHTML =
+                    `<div class="pv-header"><b>${esc(src.title || 'DayZ Pulse')}</b>` +
+                    `<span>${esc(src.description || 'лаунчер сообщества')}</span></div>`;
+                node.classList.add('pv-header-wrap');
+                break;
+
+            case 'serverList': {
+                const rows = servers.map((s) =>
+                    `<div class="pv-server"><span class="pv-dot" style="background:${esc(s.color || '#3fb950')}"></span>` +
+                    `<span class="pv-srv-name">${esc(s.name || s.id)}</span>` +
+                    `<span class="pv-srv-map">${esc(s.mapLabel || s.map || '')}</span>` +
+                    `<span class="pv-play">ИГРАТЬ</span></div>`).join('');
+                node.innerHTML =
+                    `<div class="pv-h">${esc(p.title || 'СЕРВЕРЫ СООБЩЕСТВА')}</div>` +
+                    (rows || '<div class="pv-empty">Серверов нет</div>');
+                break;
+            }
+
+            case 'news':
+                node.innerHTML =
+                    `<div class="pv-h">${esc(p.title || 'НОВОСТИ')}</div>` +
+                    `<div class="pv-text">${esc(toPlain(src.news || 'Новостей пока нет.'))}</div>`;
+                break;
+
+            case 'shop': {
+                const items = (src.shopItems ?? []).map((i) =>
+                    `<div class="pv-shop-item"><b>${esc(i.name)}</b>` +
+                    `<span class="pv-price">${esc(i.price || '')}</span></div>`).join('');
+                node.innerHTML =
+                    `<div class="pv-h">${esc(p.title || 'МАГАЗИН СЕРВЕРА')}</div>` +
+                    (items || '<div class="pv-empty">Товары не заданы</div>');
+                break;
+            }
+
+            case 'support':
+                node.innerHTML =
+                    `<div class="pv-h">${esc(p.title || 'ПОДДЕРЖКА')}</div>` +
+                    `<div class="pv-text">${esc(src.supportText || 'Связь с администрацией')}</div>` +
+                    `<div class="pv-links"><span>Сообщество</span><span>Сайт</span><span>Поддержать</span></div>`;
+                break;
+
+            case 'checks':
+                node.innerHTML =
+                    `<div class="pv-h">${esc(p.title || 'ОБНОВЛЕНИЕ ФАЙЛОВ')}</div>` +
+                    `<div class="pv-progress"><i style="width:60%"></i></div>` +
+                    `<div class="pv-text">Проверка клиентских файлов сервера</div>`;
+                break;
+
+            case 'settings':
+                node.innerHTML =
+                    `<div class="pv-h">${esc(p.title || 'НАСТРОЙКИ')}</div>` +
+                    `<div class="pv-field">Ник в игре</div><div class="pv-input">Survivor</div>`;
+                break;
+
+            case 'serverPanel':
+                node.innerHTML =
+                    `<div class="pv-h">${esc(p.title || 'ПАНЕЛЬ СЕРВЕРА')}</div>` +
+                    `<div class="pv-text">онлайн, слоты, пинг</div>`;
+                break;
+
+            case 'text':
+                node.innerHTML = `<div class="pv-text">${esc(p.text || '')}</div>`;
+                node.style.fontSize = (p.size || '9.5') + 'pt';
+                break;
+
+            case 'image':
+                node.innerHTML = p.url
+                    ? `<img src="${esc(p.url)}" alt="">`
+                    : `<div class="pv-image-empty">картинка</div>`;
+                break;
+
+            case 'button':
+                node.innerHTML = `<div class="pv-btn">${esc(p.text || 'Кнопка')}</div>`;
+                break;
+
+            case 'spacer':
+                node.innerHTML = '';
+                break;
+
+            default:
+                return null;
+        }
+
+        return node;
+    }
+
+    /** Простая очистка markdown для превью. */
+    function toPlain(text) {
+        return String(text)
+            .replace(/[#*`_]/g, '')
+            .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 300);
+    }
+
+    /** Экранирование HTML. */
+    function esc(value) {
+        return String(value ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+
     /* ------------------------------------------------------------ привязка */
 
     function bind() {
@@ -675,6 +869,11 @@ const LauncherDesigner = (() => {
         el('designerUndo')?.addEventListener('click', undo);
         el('designerRedo')?.addEventListener('click', redo);
         el('designerDup')?.addEventListener('click', duplicateSelected);
+        el('designerPreview')?.addEventListener('click', openPreview);
+        el('previewClose')?.addEventListener('click', () => el('designerPreviewModal')?.classList.remove('open'));
+        el('designerPreviewModal')?.addEventListener('click', (event) => {
+            if (event.target.id === 'designerPreviewModal') el('designerPreviewModal').classList.remove('open');
+        });
         el('designerGrid')?.addEventListener('change', (event) => { snapToGrid = event.target.checked; });
 
         // Приём блока, брошенного из палитры.

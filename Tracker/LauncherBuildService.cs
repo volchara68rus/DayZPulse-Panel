@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text.Json;
 using DayZPulse.Infrastructure;
 using DayZPulse.Models;
 
@@ -105,6 +107,60 @@ public sealed class LauncherBuildService
     }
 
     /// <summary>
+    /// Проверяет эталонный лаунчер по манифесту сайта и, если его нет локально
+    /// или он устарел, скачивает в фоне. Так эталон обновляется вместе с
+    /// панелью, без ручной раскладки файла.
+    /// Возвращает версию с сайта (или null, если манифест недоступен).
+    /// </summary>
+    public async Task<string?> EnsureTemplateCurrentAsync(string exeName, CancellationToken ct)
+    {
+        var remote = await FetchTemplateManifestAsync(ct);
+        if (remote is null)
+        {
+            return null;
+        }
+
+        var target = TemplatePath(string.IsNullOrWhiteSpace(exeName) ? TemplateExeName : exeName.Trim());
+
+        // Сверяем хеш: если файла нет или sha256 не совпал — качаем заново.
+        var currentSha = File.Exists(target) ? Hash(target) : null;
+        var upToDate = currentSha is not null &&
+                       !string.IsNullOrEmpty(remote.Value.Sha256) &&
+                       string.Equals(currentSha, remote.Value.Sha256, StringComparison.OrdinalIgnoreCase);
+
+        if (!upToDate && !Busy)
+        {
+            _logger.LogInformation("Эталонный лаунчер устарел или отсутствует — загружаем с сайта (версия {Version}).",
+                remote.Value.Version);
+            StartTemplateDownload(exeName);
+        }
+
+        return remote.Value.Version;
+    }
+
+    /// <summary>Читает манифест эталона лаунчера (версия, sha256).</summary>
+    public async Task<(string Version, string Sha256)?> FetchTemplateManifestAsync(CancellationToken ct)
+    {
+        try
+        {
+            var url = $"{BaseUrl}/download/{TemplateManifestName}?v={DateTimeOffset.UtcNow.ToUnixTimeSeconds()}";
+            var json = await Http.GetStringAsync(url, ct);
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+
+            var version = root.TryGetProperty("version", out var v) ? v.GetString() ?? "" : "";
+            var sha = root.TryGetProperty("sha256", out var h) ? h.GetString() ?? "" : "";
+
+            return string.IsNullOrWhiteSpace(version) ? null : (version, sha);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Не удалось получить манифест эталона лаунчера.");
+            return null;
+        }
+    }
+
+    /// <summary>
     /// Скачивает эталонный exe лаунчера с сайта и кладёт его рядом с панелью
     /// (в подкаталог <c>launcher</c>). Так владельцу не нужно вкладывать файл
     /// вручную — после загрузки доступна кнопка «Собрать лаунчер».
@@ -192,6 +248,13 @@ public sealed class LauncherBuildService
         {
             try { if (File.Exists(tmp)) File.Delete(tmp); } catch { /* занят */ }
         }
+    }
+
+    /// <summary>SHA-256 файла в нижнем регистре.</summary>
+    private static string Hash(string path)
+    {
+        using var stream = File.OpenRead(path);
+        return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
     }
 
     /// <summary>

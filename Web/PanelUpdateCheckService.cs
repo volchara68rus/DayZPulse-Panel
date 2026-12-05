@@ -10,14 +10,16 @@ namespace DayZPulse.Web;
 public sealed class PanelUpdateCheckService : BackgroundService
 {
     private readonly PanelUpdateService _panel;
+    private readonly Tracker.LauncherBuildService _launcher;
     private readonly LiveHub _hub;
     private readonly SettingsStore _settings;
     private readonly ILogger<PanelUpdateCheckService> _logger;
 
-    public PanelUpdateCheckService(PanelUpdateService panel, LiveHub hub,
-        SettingsStore settings, ILogger<PanelUpdateCheckService> logger)
+    public PanelUpdateCheckService(PanelUpdateService panel, Tracker.LauncherBuildService launcher,
+        LiveHub hub, SettingsStore settings, ILogger<PanelUpdateCheckService> logger)
     {
         _panel = panel;
+        _launcher = launcher;
         _hub = hub;
         _settings = settings;
         _logger = logger;
@@ -42,6 +44,23 @@ public sealed class PanelUpdateCheckService : BackgroundService
 
         try
         {
+            // Заодно проверяем и, если нужно, обновляем эталонный лаунчер:
+            // его версия меняется вместе с панелью, а файл нужен для сборки.
+            try
+            {
+                var templateVersion = await _launcher.EnsureTemplateCurrentAsync(
+                    _settings.Current.Launcher.ExeName, stoppingToken);
+
+                if (!string.IsNullOrEmpty(templateVersion))
+                {
+                    _logger.LogDebug("Эталонный лаунчер: версия с сайта {Version}.", templateVersion);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Проверка эталона лаунчера не удалась.");
+            }
+
             var state = await _panel.GetStateAsync(stoppingToken);
 
             // Сообщаем интерфейсу, только когда обновление реально есть и его

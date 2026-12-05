@@ -17,6 +17,14 @@ public interface IServerHost
     /// <summary>Есть ли хост на диске (для Linux — файл юнита).</summary>
     bool Exists { get; }
 
+    /// <summary>
+    /// Сам ли хост перезапускает сервер после сбоя. В Linux это делает systemd
+    /// (<c>Restart=on-failure</c>) — панель тогда НЕ должна вмешиваться, иначе
+    /// две системы перезапуска конфликтуют («Сервер уже запущен»). В Windows
+    /// внешнего супервизора нет, поэтому перезапуск планирует панель.
+    /// </summary>
+    bool ManagesRestart { get; }
+
     /// <summary>Подготовить хост по текущим настройкам (для Linux — записать юнит).</summary>
     Task EnsureInstalledAsync(CancellationToken ct);
 

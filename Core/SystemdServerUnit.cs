@@ -34,6 +34,13 @@ public sealed class SystemdServerUnit : IServerHost
     public bool Exists => File.Exists(UnitPath);
 
     /// <summary>
+    /// В Linux перезапуск после сбоя делает systemd (<c>Restart=on-failure</c>
+    /// в юните). Панель в это не вмешивается, чтобы не запускать сервер второй
+    /// раз (иначе «Сервер уже запущен»).
+    /// </summary>
+    public bool ManagesRestart => true;
+
+    /// <summary>
     /// Файл, куда сервер пишет свой вывод. Панель читает его как консоль
     /// сервера, поэтому он же — источник строк в интерфейсе.
     /// </summary>
