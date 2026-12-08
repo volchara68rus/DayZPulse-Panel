@@ -4919,6 +4919,8 @@ async function loadApiDocs() {
     const tbody = $('apiRows');
     if (!tbody) return;
 
+    showApiCsrfToken();
+
     try {
         if (!apiDocsCache) {
             apiDocsCache = await api('/api-docs');
@@ -5025,6 +5027,35 @@ function apiParamNode(name, where, type, required) {
 
 $('apiSearch')?.addEventListener('input', () => { if (apiDocsCache) renderApiDocs(apiDocsCache); });
 $('apiReload')?.addEventListener('click', () => { apiDocsCache = null; loadApiDocs(); });
+
+/** Показывает текущий CSRF-токен (из читаемой cookie) на странице API. */
+function showApiCsrfToken() {
+    const el = $('apiCsrfToken');
+    if (!el) return;
+    const token = readCookie(CSRF_COOKIE);
+    el.textContent = token || '—';
+}
+
+$('apiCsrfCopy')?.addEventListener('click', async () => {
+    const token = readCookie(CSRF_COOKIE);
+    if (!token) { toast('CSRF-токен', 'Токен ещё не выдан — обновите страницу.', 'warn'); return; }
+
+    try {
+        await navigator.clipboard.writeText(token);
+        toast('CSRF-токен скопирован', 'Вставьте его в заголовок X-CSRF-Token.', 'info');
+    } catch {
+        // Буфер обмена может быть недоступен — выделяем текст для ручного копирования.
+        const el = $('apiCsrfToken');
+        if (el) {
+            const range = document.createRange();
+            range.selectNodeContents(el);
+            const selection = window.getSelection();
+            selection.removeAllRanges();
+            selection.addRange(range);
+        }
+        toast('Скопируйте вручную', 'Токен выделен — нажмите Ctrl+C.', 'info');
+    }
+});
 
 async function loadSchedule() {
     try {

@@ -12,9 +12,9 @@
     <Product>DayZPulse</Product>
     <Company>DayZPulse</Company>
     <Description>Панель управления игровым сервером с локальным веб-интерфейсом</Description>
-    <Version>2.6.7</Version>
-    <FileVersion>2.6.7.0</FileVersion>
-    <AssemblyVersion>2.6.7.0</AssemblyVersion>
+    <Version>2.6.9</Version>
+    <FileVersion>2.6.9.0</FileVersion>
+    <AssemblyVersion>2.6.9.0</AssemblyVersion>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <InvariantGlobalization>false</InvariantGlobalization>
     <EnableDefaultContentItems>true</EnableDefaultContentItems>

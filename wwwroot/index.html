@@ -1143,11 +1143,21 @@
           </div>
         </div>
         <div class="help" style="margin-bottom:12px">
-          Вход в панель: сессионная cookie <span class="mono">dayzpulse_session</span>. Изменяющие
-          запросы (кроме GET/HEAD) требуют заголовок <span class="mono">X-CSRF-Token</span> со
-          значением cookie <span class="mono">dayzpulse_csrf</span>. Ответы — JSON. У каждого
-          эндпоинта ниже показаны <span class="mono">path</span>, <span class="mono">query</span> и
-          <span class="mono">body</span>-ключи (со знаком <span class="mono">?</span> — необязательные).
+          Ответы — JSON. Запросы из браузера авторизуются автоматически: вход в панель
+          выдаёт сессионную cookie <span class="mono">dayzpulse_session</span> (её не видно
+          скриптам — это защита). Изменяющие запросы (кроме GET/HEAD) дополнительно требуют
+          заголовок <span class="mono">X-CSRF-Token</span>. Его значение — здесь:
+        </div>
+        <div class="row" style="gap:8px;align-items:center;margin-bottom:8px">
+          <span class="muted" style="font-size:12.5px">Текущий CSRF-токен:</span>
+          <code class="mono" id="apiCsrfToken" style="font-size:12px;word-break:break-all">—</code>
+          <button class="btn ghost sm" id="apiCsrfCopy" type="button">Копировать</button>
+        </div>
+        <div class="help" style="margin-bottom:12px">
+          Возьмите его из cookie <span class="mono">dayzpulse_csrf</span> в инструментах браузера
+          (Application → Cookies). Кука доступна скриптам панели, поэтому её значение показано выше.
+          Для внешних клиентов войдите через <span class="mono">POST /api/auth/login</span> и работайте
+          с полученной cookie сессии, повторяя токен в заголовке.
         </div>
         <span class="muted" id="apiCount" style="font-size:12px"></span>
       </div>

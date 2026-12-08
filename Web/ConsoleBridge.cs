@@ -13,6 +13,11 @@ public sealed class ConsoleBridge : BackgroundService
     private readonly Dictionary<string, EventHandler<ServerStateChangedEventArgs>> _stateHandlers = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Action<RconLine>> _rconHandlers = new(StringComparer.OrdinalIgnoreCase);
 
+    // Последний отправленный текст состояния по серверу: строка пишется только
+    // при реальной смене состояния, а не на каждое событие (иначе консоль
+    // забивалась бы «Состояние сервера: Остановлен» при каждом опросе).
+    private readonly Dictionary<string, string> _lastStateText = new(StringComparer.OrdinalIgnoreCase);
+
     public ConsoleBridge(ServerRegistry registry, ConsoleHub hub, RconService rcon, ILogger<ConsoleBridge> logger)
     {
         _registry = registry;
@@ -57,6 +62,11 @@ public sealed class ConsoleBridge : BackgroundService
             _outputHandlers.Remove(id);
             _stateHandlers.Remove(id);
 
+            lock (_lastStateText)
+            {
+                _lastStateText.Remove(id);
+            }
+
             if (_rconHandlers.Remove(id, out var rcon))
             {
                 _rcon.Session(id).Line -= rcon;
@@ -86,8 +96,29 @@ public sealed class ConsoleBridge : BackgroundService
 
             EventHandler<ServerStateChangedEventArgs> state = (_, e) =>
             {
-                _hub.Broadcast(e.ServerId, new ConsoleLine(0, DateTimeOffset.Now, "state",
-                    $"Состояние сервера: {Tracker.ServerDtos.StatusText(e.Status.State)}"));
+                var text = Tracker.ServerDtos.StatusText(e.Status.State);
+
+                // Пишем строку только когда состояние действительно сменилось:
+                // событие приходит и на периодических опросах.
+                lock (_lastStateText)
+                {
+                    if (_lastStateText.TryGetValue(e.ServerId, out var previous) && previous == text)
+                    {
+                        return;
+                    }
+
+                    _lastStateText[e.ServerId] = text;
+                }
+
+                try
+                {
+                    _hub.Broadcast(e.ServerId, new ConsoleLine(0, DateTimeOffset.Now, "state",
+                        $"Состояние сервера: {text}"));
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogDebug(ex, "Не удалось разослать строку состояния.");
+                }
             };
 
             // Живая консоль сервера из RCON (пакет SERVERMESSAGE).

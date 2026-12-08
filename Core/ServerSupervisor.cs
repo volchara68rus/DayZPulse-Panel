@@ -1447,6 +1447,7 @@ public sealed class ServerSupervisor
                 // (как делал обработчик Exited при владении процессом).
                 var intentional = false;
                 var previousState = _status.State;
+                var stateChanged = false;
                 ServerSettings options;
 
                 lock (_gate)
@@ -1468,7 +1469,15 @@ public sealed class ServerSupervisor
                             ThreadCount = 0,
                             LastSampleAt = null
                         };
+                        stateChanged = true;
                     }
+                }
+
+                // Сервер уже был остановлен — событие не поднимаем: иначе консоль
+                // каждые 3 секунды забивается строкой «Состояние сервера: Остановлен».
+                if (!stateChanged)
+                {
+                    return;
                 }
 
                 StopConsoleTail();
