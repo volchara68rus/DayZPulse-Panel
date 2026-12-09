@@ -13,6 +13,9 @@ public sealed class AppSettings
     public LoggingSettings Logging { get; set; } = new();
     public SteamSettings Steam { get; set; } = new();
 
+    /// <summary>Системная интеграция: автозапуск трея, ярлык (Windows/Linux).</summary>
+    public SystemIntegrationSettings System { get; set; } = new();
+
     /// <summary>Общие заметки панели для администраторов.</summary>
     public List<PanelNote> Notes { get; set; } = [];
 
@@ -472,6 +475,28 @@ public sealed class PanelUpdateSettings
 
     /// <summary>Проверять наличие обновления панели автоматически при запуске.</summary>
     public bool AutoCheck { get; set; } = true;
+}
+
+/// <summary>
+/// Системная интеграция панели: настройки, не привязанные к конкретному
+/// серверу (автозапуск значка в трее, ярлык на рабочем столе в Linux).
+/// </summary>
+public sealed class SystemIntegrationSettings
+{
+    /// <summary>
+    /// Автозапускать значок панели в трее при входе пользователя (Windows).
+    /// Это намерение пользователя: служба при старте восстанавливает запись
+    /// автозапуска, только если здесь включено (иначе выключенный вручную
+    /// автозапуск включался бы снова).
+    /// </summary>
+    public bool TrayAutostart { get; set; } = true;
+
+    /// <summary>
+    /// Создавать ярлык панели на рабочем столе / в меню приложений (Linux).
+    /// Нужно для headless-сервера: без трея это единственный быстрый способ
+    /// открыть панель.
+    /// </summary>
+    public bool DesktopShortcut { get; set; } = true;
 }
 
 /// <summary>

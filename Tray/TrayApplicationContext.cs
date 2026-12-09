@@ -266,17 +266,21 @@ internal sealed class TrayApplicationContext : ApplicationContext
             var id = runtime.Id;
 
             header.DropDownItems.Add(new ToolStripMenuItem("Запустить", null,
-                async (_, _) => await GuardedServerAsync(Registry.Get(id), s => s.StartAsync($"трей:{id}", CancellationToken.None))));
+                async (_, _) => await GuardedServerAsync(Registry.Get(id),
+                    s => s.StartAsync($"трей:{id}", CancellationToken.None), resume: true)));
             header.DropDownItems.Add(new ToolStripMenuItem("Остановить", null,
-                async (_, _) => await GuardedServerAsync(Registry.Get(id), s => s.StopAsync($"трей:{id}", CancellationToken.None))));
+                async (_, _) => await GuardedServerAsync(Registry.Get(id),
+                    s => s.StopAsync($"трей:{id}", CancellationToken.None), pause: true)));
             header.DropDownItems.Add(new ToolStripMenuItem("Перезапустить", null,
-                async (_, _) => await GuardedServerAsync(Registry.Get(id), s => s.RestartAsync($"трей:{id}", CancellationToken.None))));
+                async (_, _) => await GuardedServerAsync(Registry.Get(id),
+                    s => s.RestartAsync($"трей:{id}", CancellationToken.None), resume: true)));
 
             _serversItem.DropDownItems.Add(header);
         }
     }
 
-    private async Task GuardedServerAsync(ServerRuntime? runtime, Func<ServerSupervisor, Task> action)
+    private async Task GuardedServerAsync(ServerRuntime? runtime, Func<ServerSupervisor, Task> action,
+        bool pause = false, bool resume = false)
     {
         if (runtime is null)
         {
@@ -286,6 +290,18 @@ internal sealed class TrayApplicationContext : ApplicationContext
         try
         {
             await action(runtime.Supervisor);
+
+            // Ручная остановка ставит расписание на паузу, ручной запуск/перезапуск
+            // снимает её: плановые задачи не должны поднимать осознанно
+            // выключенный сервер.
+            if (pause)
+            {
+                runtime.Schedule.Pause("остановка из трея");
+            }
+            else if (resume)
+            {
+                runtime.Schedule.Resume("запуск из трея");
+            }
         }
         catch (Exception ex)
         {
@@ -302,6 +318,19 @@ internal sealed class TrayApplicationContext : ApplicationContext
         try
         {
             AutostartManager.Set(_autostartItem.Checked);
+
+            // Запоминаем намерение, чтобы служба восстановила запись при старте
+            // только когда автозапуск действительно нужен.
+            try
+            {
+                var settings = _app.Services.GetRequiredService<SettingsStore>();
+                settings.Update(s => s.System.TrayAutostart = _autostartItem.Checked);
+            }
+            catch
+            {
+                // Настройки недоступны — не критично.
+            }
+
             _notifyIcon.ShowBalloonTip(4000, "DayZPulse",
                 _autostartItem.Checked ? "Автозапуск включён." : "Автозапуск отключён.", ToolTipIcon.Info);
         }

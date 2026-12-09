@@ -28,7 +28,7 @@ public static class ModStatusService
     public const string CoreMod = "DayZPulseCore";
     public const string AntiCheatMod = "DayZPulseAntiCheat";
 
-    /// <summary>Папка объединённого мода панели (внутри Core и AntiCheat).</summary>
+    /// <summary>Папка объединённого мода панели. Мод — один аддон DayZPulse.</summary>
     public const string PanelMod = "DayZPulse";
 
     /// <summary>

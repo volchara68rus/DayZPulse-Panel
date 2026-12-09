@@ -129,6 +129,30 @@ internal static class Program
         logger.LogInformation("DayZPulse запущен как служба ({Platform}). Интерфейс: {Address}",
             PlatformInfo.Name, address);
 
+#if WINDOWS
+        // Служба работала бы без значка в трее: его поднимает отдельный процесс
+        // в сессии пользователя. Если запись автозапуска пропала (снесли вручную,
+        // обновили панель) — заводим её снова, но только если автозапуск включён
+        // в настройках: иначе выключенный вручную возвращался бы.
+        try
+        {
+            if (settings.Current.System.TrayAutostart)
+            {
+                var trayArgs = new List<string>();
+                if (!string.IsNullOrWhiteSpace(options.DataDirectory))
+                {
+                    trayArgs.Add($"--data-dir={options.DataDirectory}");
+                }
+
+                SystemIntegration.AutostartManager.EnsureWindowsTray(minimized: true, trayArgs.ToArray());
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogDebug(ex, "Не удалось проверить автозапуск значка в трее.");
+        }
+#endif
+
         app.Run();
         return 0;
     }

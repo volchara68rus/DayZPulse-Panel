@@ -6,7 +6,11 @@ namespace DayZPulse.SystemIntegration;
 /// <summary>
 /// Автозапуск панели при входе пользователя в систему.
 ///
-/// Windows — ветка <c>Run</c> в реестре (HKCU/HKLM).
+/// Windows — ветка <c>Run</c> в реестре. Пишем в HKLM (машинно, для всех
+/// пользователей): служба работает в сессии 0 под SYSTEM, и её HKCU — чужой
+/// профиль. HKLM видел бы и значок в трее при входе пользователя. Если прав
+/// на HKLM нет (например, траж без админа), падаем на HKCU.
+///
 /// Linux — файл <c>~/.config/autostart/dayzpulse.desktop</c> (спецификация
 /// XDG autostart). При этом в Linux обычно используется systemd-служба, и
 /// автозапуск нужен только для «ручного» режима без службы.
@@ -20,6 +24,7 @@ public static class AutostartManager
     public static bool IsEnabled() =>
         PlatformInfo.IsWindows ? IsEnabledWindows() : File.Exists(DesktopFile());
 
+    /// <summary>Включить автозапуск значка в трее (аргументы по умолчанию).</summary>
     public static void Enable(bool minimized = true) =>
         Enable(minimized, Array.Empty<string>());
 
@@ -63,18 +68,46 @@ public static class AutostartManager
         }
     }
 
+    /// <summary>
+    /// Самовосстановление автозапуска трея (Windows): если запись пропала
+    /// (например, её удалили или служба обновилась), заводим её снова.
+    /// Вызывается службой при старте: она работает от SYSTEM и может писать
+    /// в HKLM, поэтому трей появится при следующем входе пользователя.
+    /// </summary>
+    public static void EnsureWindowsTray(bool minimized, string[] extraArguments)
+    {
+        if (!PlatformInfo.IsWindows || IsEnabledWindows())
+        {
+            return;
+        }
+
+        EnableWindows(minimized, extraArguments);
+    }
+
     // ----------------------------------------------------------------- Windows
 
     private static bool IsEnabledWindows()
     {
-        using var current = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunKey, writable: false);
-        if (!string.IsNullOrWhiteSpace(current?.GetValue(ValueName) as string))
+        if (!string.IsNullOrWhiteSpace(ReadRunValue(Microsoft.Win32.RegistryHive.CurrentUser)))
         {
             return true;
         }
 
-        using var machine = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(RunKey, writable: false);
-        return !string.IsNullOrWhiteSpace(machine?.GetValue(ValueName) as string);
+        return !string.IsNullOrWhiteSpace(ReadRunValue(Microsoft.Win32.RegistryHive.LocalMachine));
+    }
+
+    private static string? ReadRunValue(Microsoft.Win32.RegistryHive hive)
+    {
+        try
+        {
+            using var baseKey = Microsoft.Win32.RegistryKey.OpenBaseKey(hive, Microsoft.Win32.RegistryView.Default);
+            using var key = baseKey.OpenSubKey(RunKey, writable: false);
+            return key?.GetValue(ValueName) as string;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private static void EnableWindows(bool minimized, string[] extraArguments)
@@ -93,37 +126,58 @@ public static class AutostartManager
 
         var command = $"\"{exe}\"" + (args.Count > 0 ? " " + string.Join(' ', args) : "");
 
-        // Пишем одну запись в HKCU и убираем возможную запись HKLM от установщика:
-        // две записи (HKLM + HKCU) запускали бы два значка в трее при входе.
+        // Сначала пишем в HKLM (машинно): так трей поднимается при входе ЛЮБОГО
+        // пользователя, и его видит служба, работающая под SYSTEM. Если прав
+        // нет (обычный пользователь без UAC) — падаем на HKCU.
+        var wroteMachine = TryWriteRunValue(Microsoft.Win32.RegistryHive.LocalMachine, command);
+
+        if (wroteMachine)
+        {
+            // Убираем возможную запись HKCU, чтобы не запускалось два значка.
+            TryDeleteRunValue(Microsoft.Win32.RegistryHive.CurrentUser);
+        }
+        else
+        {
+            // Нет прав на HKLM — пишем в HKCU и убираем HKLM, если была.
+            TryDeleteRunValue(Microsoft.Win32.RegistryHive.LocalMachine);
+            using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RunKey, writable: true);
+            key.SetValue(ValueName, command);
+        }
+    }
+
+    private static bool TryWriteRunValue(Microsoft.Win32.RegistryHive hive, string command)
+    {
         try
         {
-            using var machine = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(RunKey, writable: true);
-            machine?.DeleteValue(ValueName, throwOnMissingValue: false);
+            using var baseKey = Microsoft.Win32.RegistryKey.OpenBaseKey(hive, Microsoft.Win32.RegistryView.Default);
+            using var key = baseKey.CreateSubKey(RunKey, writable: true);
+            key.SetValue(ValueName, command);
+            return true;
         }
         catch
         {
-            // Нет прав на HKLM — не критично: останется только запись HKCU.
+            return false;
         }
+    }
 
-        using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RunKey, writable: true);
-        key.SetValue(ValueName, command);
+    private static void TryDeleteRunValue(Microsoft.Win32.RegistryHive hive)
+    {
+        try
+        {
+            using var baseKey = Microsoft.Win32.RegistryKey.OpenBaseKey(hive, Microsoft.Win32.RegistryView.Default);
+            using var key = baseKey.OpenSubKey(RunKey, writable: true);
+            key?.DeleteValue(ValueName, throwOnMissingValue: false);
+        }
+        catch
+        {
+            // Нет прав или записи нет — не критично.
+        }
     }
 
     private static void DisableWindows()
     {
-        using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunKey, writable: true);
-        key?.DeleteValue(ValueName, throwOnMissingValue: false);
-
-        // Чистим и запись установщика в HKLM — иначе автозапуск остался бы включён.
-        try
-        {
-            using var machine = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(RunKey, writable: true);
-            machine?.DeleteValue(ValueName, throwOnMissingValue: false);
-        }
-        catch
-        {
-            // Нет прав на HKLM — не критично: запись уберётся при удалении панели.
-        }
+        TryDeleteRunValue(Microsoft.Win32.RegistryHive.CurrentUser);
+        TryDeleteRunValue(Microsoft.Win32.RegistryHive.LocalMachine);
     }
 
     // ------------------------------------------------------------------- Linux

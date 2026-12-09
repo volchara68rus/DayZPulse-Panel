@@ -121,6 +121,13 @@
       <span class="head-icon-badge hidden" id="autoRestartCount"></span>
     </button>
 
+    <!-- Доступно обновление панели: заметная плашка, клик открывает «Службу». -->
+    <button class="panel-update-btn hidden" id="panelUpdateBanner" type="button"
+            title="Доступно обновление панели — открыть">
+      <span class="pu-ic">↑</span>
+      <span class="pu-text">Обновление панели</span>
+    </button>
+
     <span class="row hide-sm" style="gap:6px" id="headControls">
       <button class="btn ghost sm" id="btnHeadStart" type="button" title="Запустить сервер">▶ Старт</button>
       <button class="btn ghost sm" id="btnHeadStop" type="button" title="Остановить сервер">■ Стоп</button>
@@ -1112,6 +1119,11 @@
         <div class="row between" style="margin-bottom:14px">
           <span class="muted" style="font-size:12.5px">Автоматические действия по времени или интервалу.</span>
           <button class="btn primary sm" id="btnNewJob" type="button">Добавить задачу</button>
+        </div>
+        <div class="help hidden" id="schedulePaused" style="margin-bottom:12px">
+          <b>Расписание на паузе.</b> Сервер остановлен вручную, поэтому плановые задачи
+          не выполняются — иначе они подняли бы сервер, который вы выключили.
+          Запустите сервер, и расписание снова заработает.
         </div>
         <table class="table">
           <thead><tr><th>Название</th><th>Действие</th><th>Расписание</th><th>Вкл.</th><th>Последний запуск</th><th></th></tr></thead>
@@ -2400,9 +2412,9 @@
         <dt>config.json мода</dt><dd class="mono" id="trackerModPath">—</dd>
       </dl>
 
-      <!-- Античит: появляется только если аддон @DayZPulseAntiCheat найден. -->
+      <!-- Античит: появляется только если мод @DayZPulse найден. -->
       <div id="trackerAntiCheat" class="hidden">
-        <div class="adv-group" style="margin-top:8px">Античит @DayZPulseAntiCheat</div>
+        <div class="adv-group" style="margin-top:8px">Античит DayZ Pulse</div>
         <div class="help" style="margin-bottom:12px">
           Пороги проверок движения и боя. Это серверная проверка того, что клиент и так присылает
           (позиции, попадания) — ESP и аим через память клиента ей не поймать.

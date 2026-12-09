@@ -166,6 +166,10 @@ public static class TrackerEndpoints
         {
             var runtime = Require(registry, serverId);
             await runtime.Supervisor.StartAsync(Actor(ctx), ctx.RequestAborted);
+
+            // Сервер снова запущен — расписание возобновляем.
+            runtime.Schedule.Resume("запуск из панели");
+
             audit.Write(Actor(ctx), "server.start", runtime.Name, null);
             return Results.Ok(ServerDtos.Status(runtime));
         });
@@ -174,6 +178,10 @@ public static class TrackerEndpoints
         {
             var runtime = Require(registry, serverId);
             await runtime.Supervisor.StopAsync(Actor(ctx), ctx.RequestAborted);
+
+            // Сервер остановлен вручную — плановые задачи не должны его поднимать.
+            runtime.Schedule.Pause("остановка из панели");
+
             audit.Write(Actor(ctx), "server.stop", runtime.Name, null);
             return Results.Ok(ServerDtos.Status(runtime));
         });
@@ -182,6 +190,10 @@ public static class TrackerEndpoints
         {
             var runtime = Require(registry, serverId);
             await runtime.Supervisor.RestartAsync(Actor(ctx), ctx.RequestAborted);
+
+            // Перезапуск оставляет сервер работающим — расписание активно.
+            runtime.Schedule.Resume("перезапуск из панели");
+
             audit.Write(Actor(ctx), "server.restart", runtime.Name, null);
             return Results.Ok(ServerDtos.Status(runtime));
         });
@@ -595,7 +607,9 @@ public static class TrackerEndpoints
                     j.LockLeadMinutes,
                     lastRun = runtime.Schedule.LastRunOf(j.Id)
                 }),
-                history = runtime.Schedule.History
+                history = runtime.Schedule.History,
+                // Расписание на паузе: сервер остановлен вручную, задачи не идут.
+                paused = runtime.Schedule.IsPaused
             });
         });
 

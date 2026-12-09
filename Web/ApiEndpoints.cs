@@ -484,11 +484,17 @@ public static class ApiEndpoints
             }
         });
 
-        api.MapPost("/system/autostart", (AutostartRequest request, AuditLog audit, HttpContext ctx) =>
+        api.MapPost("/system/autostart", (AutostartRequest request, SettingsStore settings,
+            AuditLog audit, HttpContext ctx) =>
         {
             try
             {
                 SystemIntegration.AutostartManager.Set(request.Enabled);
+
+                // Запоминаем намерение: служба при старте восстанавливает запись
+                // автозапуска, только если он включён здесь.
+                settings.Update(s => s.System.TrayAutostart = request.Enabled);
+
                 audit.Write(Actor(ctx), "system.autostart", request.Enabled ? "включён" : "отключён", null);
                 return Results.Ok(new { enabled = SystemIntegration.AutostartManager.IsEnabled() });
             }

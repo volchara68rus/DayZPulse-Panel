@@ -2804,6 +2804,14 @@ $('hmAdmins')?.addEventListener('click', () => { closeHeadMenu(); showView('secu
 $('autoRestartBtn')?.addEventListener('click', openAutoRestartSettings);
 $('hmAutoRestart')?.addEventListener('click', () => { closeHeadMenu(); openAutoRestartSettings(); });
 
+// Плашка «Обновление панели» в шапке: открывает раздел «Служба», где кнопка
+// установки. Проверяем обновление заново, чтобы состояние было свежим.
+$('panelUpdateBanner')?.addEventListener('click', () => {
+    showView('service');
+    loadService();
+    loadPanelUpdate();
+});
+
 /** Отправляет команду моду DayZPulse (быстрые действия дашборда). */
 async function dashModCommand(action, args, label) {
     try {
@@ -5063,6 +5071,9 @@ async function loadSchedule() {
         const tbody = $('jobRows');
         clearChildren(tbody);
 
+        // Плашка «расписание на паузе»: сервер остановлен вручную.
+        $('schedulePaused')?.classList.toggle('hidden', !data.paused);
+
         if (!data.jobs.length) {
             const tr = document.createElement('tr');
             const td = cell('Задач нет. Добавьте первую задачу.', 'muted');
@@ -5614,23 +5625,43 @@ let panelRestartNotice = null;
 
 /**
  * Показывает/прячет индикатор «есть обновление панели»: точку на шестерёнке
- * в сайдбаре и плашку в пункте меню «Служба Windows». Так обновление видно
- * с любой страницы, даже если раздел службы не открыт.
+ * в сайдбаре, плашку в пункте меню «Служба» и заметную кнопку в шапке.
+ * Так обновление видно с любой страницы, даже если раздел службы не открыт.
  */
 function applyPanelUpdateIndicator(available) {
     $('sysMenuDot')?.classList.toggle('hidden', !available);
     $('sysMenuUpdateBadge')?.classList.toggle('hidden', !available);
     $('panelUpdateDot')?.classList.toggle('on', !!available);
+    $('panelUpdateBanner')?.classList.toggle('hidden', !available);
     if ($('sysMenuBtn')) {
         $('sysMenuBtn').title = available ? 'Система · доступно обновление панели' : 'Система';
     }
 }
+
+// Оповещение об обновлении показываем один раз за сессию, чтобы не спамить
+// при каждом обновлении состояния.
+let panelUpdateNotified = false;
 
 /** Лёгкая проверка обновления для индикатора (без полной проверки файлов). */
 async function checkPanelUpdateIndicator() {
     try {
         const data = await api('/panel-update/summary');
         applyPanelUpdateIndicator(!!data.available);
+
+        // Заметное оповещение: закреплённый тост с кнопкой «Обновить».
+        if (data.available && !panelUpdateNotified) {
+            panelUpdateNotified = true;
+            const version = data.remoteVersion ? ` ${data.remoteVersion}` : '';
+            toast('Доступно обновление панели' + version,
+                'Новая версия готова. Обновите сейчас или из раздела «Служба».',
+                'info', 0, {
+                    sticky: true,
+                    actions: [
+                        { label: 'Обновить', kind: 'primary', onClick: () => { $('panelUpdateBanner')?.click(); } },
+                        { label: 'Позже', onClick: (button, box) => box.remove() }
+                    ]
+                });
+        }
     } catch {
         // Не критично: индикатор просто не появится.
     }

@@ -219,6 +219,25 @@ body.app{display:flex;overflow:hidden;height:100vh}
 .head-icon .head-icon-badge.hidden{display:none}
 @keyframes spin{to{transform:rotate(360deg)}}
 
+/* Заметная плашка «Доступно обновление панели» в шапке: зелёная, с лёгким
+   свечением, клик открывает раздел «Служба», где кнопка установки. */
+.panel-update-btn{
+  display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 12px;
+  border-radius:9px;cursor:pointer;font-size:12.5px;font-weight:700;
+  color:#04150a;border:1px solid #2ea043;
+  background:linear-gradient(180deg,#4ade6a,#3fb950);
+  box-shadow:0 0 0 3px #3fb95022, 0 6px 16px -8px #3fb95099;
+  animation:pu-pulse 2.4s ease-in-out infinite;
+}
+.panel-update-btn:hover{filter:brightness(1.08)}
+.panel-update-btn.hidden{display:none}
+.panel-update-btn .pu-ic{font-size:14px;line-height:1}
+@keyframes pu-pulse{
+  0%,100%{box-shadow:0 0 0 3px #3fb95022, 0 6px 16px -8px #3fb95099}
+  50%{box-shadow:0 0 0 5px #3fb95033, 0 8px 20px -8px #3fb950cc}
+}
+@media (max-width:900px){ .panel-update-btn .pu-text{display:none} .panel-update-btn{padding:0 9px} }
+
 .content{flex:1;overflow-y:auto;padding:22px;scroll-behavior:smooth}
 .view{display:none}
 .view.active{display:block;animation:fade .25s ease}

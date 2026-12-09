@@ -39,6 +39,16 @@ public sealed class ScheduleRunner
     /// <summary>Префикс ключа последнего запуска задачи в хранилище состояния.</summary>
     private const string LastRunPrefix = "schedule.lastrun.";
 
+    /// <summary>Ключ флага «расписание на паузе» в хранилище состояния.</summary>
+    private const string PausedKey = "schedule.paused";
+
+    /// <summary>
+    /// Расписание на паузе: сервер остановили вручную, и автозадачи не должны
+    /// его поднимать (иначе плановый «Запуск»/«Перезапуск» вернул бы сервер,
+    /// который владелец осознанно выключил). Флаг хранится на диске и в памяти.
+    /// </summary>
+    private bool _paused;
+
     public ScheduleRunner(ILogger logger, ServerProfile profile, ServerSupervisor supervisor,
         BackupManager backups, Tracker.CommandQueue commands, ServerStateStore state)
     {
@@ -54,6 +64,57 @@ public sealed class ScheduleRunner
     public void UpdateProfile(ServerProfile profile) => _profile = profile;
 
     public string ServerId => _profile.Id;
+
+    /// <summary>Расписание на паузе (сервер остановлен вручную).</summary>
+    public bool IsPaused
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _paused;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Ставит расписание на паузу: сервер остановили вручную. Плановые задачи
+    /// (запуск, перезапуск, команды и т.п.) не выполняются, пока пауза активна.
+    /// </summary>
+    public void Pause(string reason)
+    {
+        lock (_gate)
+        {
+            if (_paused)
+            {
+                return;
+            }
+
+            _paused = true;
+        }
+
+        _state.Set(PausedKey, "1");
+        _supervisor.Console.Add("sys",
+            $"Расписание поставлено на паузу: сервер остановлен вручную ({reason}). Плановые задачи не выполняются, пока сервер не запустят снова.");
+    }
+
+    /// <summary>Снимает паузу: сервер снова запущен (вручную или планово).</summary>
+    public void Resume(string reason)
+    {
+        lock (_gate)
+        {
+            if (!_paused)
+            {
+                return;
+            }
+
+            _paused = false;
+        }
+
+        _state.Remove(PausedKey);
+        _supervisor.Console.Add("sys",
+            $"Расписание снова активно: сервер запущен ({reason}).");
+    }
 
     /// <summary>
     /// Группа команд, отправленных расписанием. В интерфейсе такие служебные
@@ -180,6 +241,23 @@ public sealed class ScheduleRunner
     /// <summary>Проверяет расписание и выполняет наступившие задачи.</summary>
     public async Task EvaluateAsync(CancellationToken cancellationToken)
     {
+        // Сервер остановлен вручную — плановые задачи не выполняем, пока его
+        // снова не запустят. Иначе «Запуск»/«Перезапуск» по расписанию вернул бы
+        // сервер, который владелец осознанно выключил.
+        if (IsPaused)
+        {
+            // Если сервер уже работает (запущен извне или из панели в обход
+            // Resume), пауза больше не нужна — снимаем.
+            if (_supervisor.IsRunning)
+            {
+                Resume("сервер работает снова");
+            }
+            else
+            {
+                return;
+            }
+        }
+
         var now = DateTimeOffset.Now;
 
         foreach (var job in _profile.Schedule.Where(j => j.Enabled).ToArray())
@@ -386,6 +464,9 @@ public sealed class ScheduleRunner
                     _lastRun[key[LastRunPrefix.Length..]] = at;
                 }
             }
+
+            // Флаг паузы: сервер был остановлен вручную до перезапуска панели.
+            _paused = _state.Get(PausedKey) == "1";
 
             // Разовая миграция из старого schedule.json.
             MigrateLegacyState();

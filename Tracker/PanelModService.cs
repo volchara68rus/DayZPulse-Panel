@@ -33,6 +33,8 @@ public sealed class PanelModService
     private static readonly string[] ModFolders = ["@DayZPulse"];
 
     // Папки прежних сборок: удаляем, чтобы не было дублей и конфликта классов.
+    // Включая прежние раздельные аддоны (@DayZPulseCore/@DayZPulseAntiCheat):
+    // они собирались в два PBO, теперь мод — один аддон DayZPulse.
     private static readonly string[] LegacyFolders =
         ["@PlayerTracker", "@AntiCheat", "@DayZPulseCore", "@DayZPulseAntiCheat"];
 

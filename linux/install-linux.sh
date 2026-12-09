@@ -147,6 +147,50 @@ systemctl daemon-reload
 systemctl enable dayzpulse >/dev/null 2>&1 || true
 systemctl restart dayzpulse
 
+# Ярлык для запуска панели. На Linux панель — headless-служба, трея у неё нет,
+# поэтому создаём .desktop: запись в системном меню приложений (видна всем) и,
+# если установка шла через sudo, — ярлык на рабочем столе пользователя.
+# Exec зовёт саму панель командой open: порт читается из настроек, поэтому
+# смена порта не ломает ярлык.
+echo "==> Ярлык для запуска панели"
+ICON_SRC="$APP_DIR/wwwroot/assets/logo.png"
+ICON_DST="$APP_DIR/logo.png"
+if [ -f "$ICON_SRC" ]; then
+    cp -f "$ICON_SRC" "$ICON_DST" 2>/dev/null || true
+fi
+
+DESKTOP_CONTENT="[Desktop Entry]
+Type=Application
+Name=DayZ Pulse
+Comment=Панель управления игровым сервером
+Exec=$APP_DIR/DayZPulse open --data-dir=$DATA_DIR
+Icon=$ICON_DST
+Terminal=false
+Categories=Network;Game;"
+
+# Системное меню приложений.
+mkdir -p /usr/share/applications
+printf '%s\n' "$DESKTOP_CONTENT" > /usr/share/applications/dayzpulse.desktop
+
+# Ярлык на рабочем столе пользователя, который запускал sudo.
+REAL_USER="${SUDO_USER:-}"
+if [ -n "$REAL_USER" ] && [ "$REAL_USER" != "root" ]; then
+    USER_HOME="$(getent passwd "$REAL_USER" | cut -d: -f6)"
+    if [ -n "$USER_HOME" ] && [ -d "$USER_HOME" ]; then
+        for dir in "$USER_HOME/Рабочий стол" "$USER_HOME/Desktop" "$USER_HOME/桌面"; do
+            if [ -d "$dir" ]; then
+                cp -f /usr/share/applications/dayzpulse.desktop "$dir/dayzpulse.desktop"
+                chmod +x "$dir/dayzpulse.desktop" 2>/dev/null || true
+                chown "$REAL_USER" "$dir/dayzpulse.desktop" 2>/dev/null || true
+                echo "    Ярлык: $dir/dayzpulse.desktop"
+            fi
+        done
+        mkdir -p "$USER_HOME/.local/share/applications"
+        cp -f /usr/share/applications/dayzpulse.desktop "$USER_HOME/.local/share/applications/dayzpulse.desktop"
+        chown -R "$REAL_USER" "$USER_HOME/.local/share/applications/dayzpulse.desktop" 2>/dev/null || true
+    fi
+fi
+
 sleep 2
 if systemctl is-active --quiet dayzpulse; then
     PORT="$(grep -o '"port"[^,]*' "$DATA_DIR/data/settings.json" 2>/dev/null | grep -o '[0-9]\+' | head -1 || true)"
