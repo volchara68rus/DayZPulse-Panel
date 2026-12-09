@@ -1403,6 +1403,9 @@ input.locked, input[readonly].locked{
 /* Боковые колонки слотов-аксессуаров. */
 .inv-side{
   position:absolute;top:52px;display:flex;flex-direction:column;gap:6px;width:62px;
+  /* Выше .inv-body (z-index:1): тот растянут на всю фигуру (inset:0) и без
+     этого перехватывал бы dragover/drop/клики по боковым слотам. */
+  z-index:3;
 }
 .inv-side-left{left:0}
 .inv-side-right{right:0}
