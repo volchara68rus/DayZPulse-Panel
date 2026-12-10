@@ -17,6 +17,38 @@ public sealed record BrowseResult(
 /// </summary>
 public static class DirectoryBrowser
 {
+    /// <summary>
+    /// Готовый список допустимых корневых каталогов (белый список): папки
+    /// серверов и данные панели. Показывается вместо списка дисков, когда
+    /// просмотр всего диска выключен.
+    /// </summary>
+    public static BrowseResult WithRoots(IEnumerable<string> roots, string? error = null)
+    {
+        var entries = new List<DirectoryEntry>();
+
+        foreach (var root in roots)
+        {
+            if (string.IsNullOrWhiteSpace(root))
+            {
+                continue;
+            }
+
+            try
+            {
+                var info = new DirectoryInfo(root);
+                var name = string.IsNullOrWhiteSpace(info.Name) ? root : info.Name;
+                entries.Add(new DirectoryEntry($"{name}  ({root})", root, true));
+            }
+            catch
+            {
+                entries.Add(new DirectoryEntry(root, root, true));
+            }
+        }
+
+        entries.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+        return new BrowseResult("", null, [], entries, error);
+    }
+
     /// <summary>Диски и список каталогов по указанному пути.</summary>
     public static BrowseResult Browse(string? requestedPath)
     {

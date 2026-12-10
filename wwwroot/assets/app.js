@@ -4357,6 +4357,8 @@ async function loadBackupSettings() {
         const backups = serverData.backups ?? {};
 
         $('setRetention').value = backups.retentionCount ?? 10;
+        $('setWorldRetention').value = backups.worldRetentionCount ?? 10;
+        $('setBackupEnabled').checked = backups.enabled !== false;
         fillSelect('setCompression', ['Fastest', 'Optimal', 'SmallestSize', 'NoCompression'],
             backups.compressionLevel ?? 'Fastest');
         $('setIncludes').value = (backups.includes ?? []).join('\n');
@@ -4374,6 +4376,8 @@ async function saveBackupSettings() {
         const backups = structuredClone(serverData.backups ?? {});
 
         backups.retentionCount = Number($('setRetention').value);
+        backups.worldRetentionCount = Number($('setWorldRetention').value);
+        backups.enabled = $('setBackupEnabled').checked;
         backups.compressionLevel = $('setCompression').value;
         backups.stopServerDuringBackup = $('setStopForBackup').checked;
         backups.worldBackupOnStart = $('setWorldOnStart').checked;
@@ -4412,14 +4416,17 @@ async function loadLauncher() {
 
         check('lcEnabled', s.enabled);
         $('launcherBody')?.classList.toggle('hidden', !s.enabled);
+        $('launcherNewsCard')?.classList.toggle('hidden', !s.enabled);
 
         set('lcTitle', s.title);
         set('lcDescription', s.description);
+        check('lcShowSubtitle', s.showSubtitle === true);
         set('lcLogoUrl', s.logoUrl);
         set('lcBackgroundUrl', s.backgroundUrl);
         set('lcAccent', s.accentColor || '#3fb950');
         set('lcDefaultName', s.defaultName);
         set('lcNews', s.news);
+        renderNewsItems(s.newsItems ?? []);
         set('lcWebsiteUrl', s.websiteUrl);
         set('lcCommunityUrl', s.communityUrl);
         set('lcExtraArguments', s.extraArguments);
@@ -4541,6 +4548,297 @@ function collectShopItems() {
         }
     }
 
+    return items;
+}
+
+/* ------------------------------------------- лента новостей лаунчера */
+
+/** Одна карточка новости в редакторе (сворачивается, двигается, дублируется). */
+function newsItemRow(item = {}) {
+    const row = document.createElement('div');
+    row.className = 'news-item';
+    row.dataset.role = 'news-item';
+    row.dataset.id = item.id ?? '';
+
+    // Заголовок карточки: перетаскивать нельзя, но видно состояние и действия.
+    const head = document.createElement('div');
+    head.className = 'news-item-head';
+
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'news-toggle';
+    toggle.textContent = '▸';
+    toggle.title = 'Свернуть / развернуть';
+    toggle.addEventListener('click', () => {
+        row.classList.toggle('collapsed');
+        toggle.textContent = row.classList.contains('collapsed') ? '▸' : '▾';
+    });
+    head.appendChild(toggle);
+
+    const title = document.createElement('input');
+    title.type = 'text';
+    title.className = 'news-item-title';
+    title.dataset.role = 'title';
+    title.placeholder = 'Заголовок новости';
+    title.value = item.title ?? '';
+    title.maxLength = 120;
+    head.appendChild(title);
+
+    const badge = document.createElement('span');
+    badge.className = 'news-badge';
+    head.appendChild(badge);
+
+    // Кнопки порядка/копии/удаления.
+    const actions = document.createElement('span');
+    actions.className = 'news-item-actions';
+
+    const up = document.createElement('button');
+    up.type = 'button'; up.className = 'ibtn sm'; up.textContent = '↑'; up.title = 'Выше';
+    up.addEventListener('click', () => {
+        const prev = row.previousElementSibling;
+        if (prev) row.parentElement.insertBefore(row, prev);
+        refreshNewsEditor();
+    });
+
+    const down = document.createElement('button');
+    down.type = 'button'; down.className = 'ibtn sm'; down.textContent = '↓'; down.title = 'Ниже';
+    down.addEventListener('click', () => {
+        const next = row.nextElementSibling;
+        if (next) row.parentElement.insertBefore(next, row);
+        refreshNewsEditor();
+    });
+
+    const dup = document.createElement('button');
+    dup.type = 'button'; dup.className = 'ibtn sm'; dup.textContent = '⧉'; dup.title = 'Дублировать';
+    dup.addEventListener('click', () => {
+        const copy = newsItemRow(collectNewsFromRow(row));
+        row.parentElement.insertBefore(copy, row.nextSibling);
+        refreshNewsEditor();
+    });
+
+    const del = document.createElement('button');
+    del.type = 'button'; del.className = 'ibtn sm danger'; del.textContent = '✕'; del.title = 'Удалить';
+    del.addEventListener('click', () => { row.remove(); refreshNewsEditor(); });
+
+    actions.appendChild(up); actions.appendChild(down);
+    actions.appendChild(dup); actions.appendChild(del);
+    head.appendChild(actions);
+    row.appendChild(head);
+
+    // Тело карточки.
+    const body = document.createElement('div');
+    body.className = 'news-item-body';
+
+    const grid = document.createElement('div');
+    grid.className = 'form-grid';
+
+    const field = (label, role, value, placeholder, type = 'text') => {
+        const f = document.createElement('label');
+        f.className = 'field';
+        const span = document.createElement('span');
+        span.textContent = label;
+        const input = document.createElement('input');
+        input.type = type;
+        input.dataset.role = role;
+        input.value = value ?? '';
+        input.placeholder = placeholder ?? '';
+        f.appendChild(span);
+        f.appendChild(input);
+        return f;
+    };
+
+    grid.appendChild(field('Дата', 'date', item.date, '12 декабря'));
+    grid.appendChild(field('Метка', 'tag', item.tag, 'ОБНОВЛЕНИЕ'));
+    grid.appendChild(field('Картинка (URL)', 'image', item.image, 'https://...'));
+    body.appendChild(grid);
+
+    const textField = document.createElement('label');
+    textField.className = 'field';
+    const textSpan = document.createElement('span');
+    textSpan.textContent = 'Текст новости';
+    const text = document.createElement('textarea');
+    text.className = 'small-area';
+    text.rows = 3;
+    text.dataset.role = 'text';
+    text.value = item.text ?? '';
+    textField.appendChild(textSpan);
+    textField.appendChild(text);
+    body.appendChild(textField);
+
+    const controls = document.createElement('div');
+    controls.className = 'row';
+    controls.style.gap = '14px';
+    controls.style.marginTop = '4px';
+
+    const pinned = document.createElement('label');
+    pinned.className = 'check';
+    const pinBox = document.createElement('input');
+    pinBox.type = 'checkbox';
+    pinBox.dataset.role = 'pinned';
+    pinBox.checked = !!item.pinned;
+    pinned.appendChild(pinBox);
+    pinned.appendChild(document.createTextNode(' Закрепить'));
+    controls.appendChild(pinned);
+
+    const enabled = document.createElement('label');
+    enabled.className = 'check';
+    const enBox = document.createElement('input');
+    enBox.type = 'checkbox';
+    enBox.dataset.role = 'enabled';
+    enBox.checked = item.enabled !== false;
+    enabled.appendChild(enBox);
+    enabled.appendChild(document.createTextNode(' Показывать'));
+    controls.appendChild(enabled);
+
+    body.appendChild(controls);
+    row.appendChild(body);
+
+    // Живой предпросмотр при любом изменении.
+    row.addEventListener('input', refreshNewsPreview);
+    row.addEventListener('change', () => { refreshNewsPreview(); refreshNewsEditor(); });
+
+    return row;
+}
+
+/** Читает поля одной карточки. */
+function collectNewsFromRow(row) {
+    const val = (role) => row.querySelector(`[data-role="${role}"]`)?.value.trim() ?? '';
+    const checked = (role) => row.querySelector(`[data-role="${role}"]`)?.checked === true;
+
+    return {
+        id: row.dataset.id ?? '',
+        title: val('title'),
+        date: val('date'),
+        tag: val('tag'),
+        image: val('image'),
+        text: row.querySelector('[data-role="text"]')?.value ?? '',
+        pinned: checked('pinned'),
+        enabled: checked('enabled')
+    };
+}
+
+/** Список новостей в редакторе. */
+function renderNewsItems(items) {
+    const box = $('lcNewsItems');
+    if (!box) return;
+
+    clearChildren(box);
+
+    if (!items.length) {
+        const hint = document.createElement('div');
+        hint.className = 'help';
+        hint.textContent = 'Новостей нет. Нажмите «+ Новость».';
+        box.appendChild(hint);
+        refreshNewsPreview();
+        return;
+    }
+
+    for (const item of items) {
+        box.appendChild(newsItemRow(item));
+    }
+
+    refreshNewsEditor();
+}
+
+/** Обновляет счётчик, бейджи и предпросмотр. */
+function refreshNewsEditor() {
+    const box = $('lcNewsItems');
+    if (!box) return;
+
+    const rows = [...box.querySelectorAll('[data-role="news-item"]')];
+
+    // Бейдж «закреплено»/«скрыто» в шапке карточек и счётчик в списке.
+    for (const row of rows) {
+        const pinned = row.querySelector('[data-role="pinned"]')?.checked === true;
+        const enabled = row.querySelector('[data-role="enabled"]')?.checked !== false;
+        const badge = row.querySelector('.news-badge');
+        if (badge) {
+            badge.textContent = !enabled ? 'выключена' : pinned ? 'закреплена' : '';
+            badge.classList.toggle('off', !enabled);
+        }
+
+        const title = row.querySelector('[data-role="title"]')?.value.trim() ?? '';
+        const display = row.querySelector('.news-item-title');
+        if (display && !display.matches(':focus')) {
+            display.value = title;
+        }
+    }
+
+    const count = $('lcNewsCount');
+    if (count) {
+        const visible = rows.filter((r) => r.querySelector('[data-role="enabled"]')?.checked !== false).length;
+        count.textContent = rows.length === 0
+            ? 'новостей нет'
+            : `новостей: ${rows.length} · показывается: ${visible}`;
+    }
+
+    refreshNewsPreview();
+}
+
+/** Предпросмотр ленты так, как её увидит игрок в лаунчере. */
+function refreshNewsPreview() {
+    const box = $('lcNewsPreview');
+    if (!box) return;
+
+    const wrap = $('lcNewsItems');
+    const rows = wrap ? [...wrap.querySelectorAll('[data-role="news-item"]')] : [];
+    const items = rows.map(collectNewsFromRow)
+        .filter((n) => (n.title || n.text) && n.enabled !== false);
+
+    // Закреплённые — первыми, как в лаунчере.
+    items.sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));
+
+    clearChildren(box);
+
+    if (!items.length) {
+        const empty = document.createElement('div');
+        empty.className = 'pv-empty2';
+        empty.textContent = 'Показывать нечего — добавьте новость или включите её.';
+        box.appendChild(empty);
+        return;
+    }
+
+    const accent = ($('lcAccent')?.value.trim() || '#3fb950');
+
+    for (const item of items) {
+        const card = document.createElement('div');
+        card.className = 'pv-news-card' + (item.pinned ? ' pinned' : '');
+        if (item.pinned) {
+            card.style.borderColor = accent + '99';
+        }
+
+        const h = document.createElement('div');
+        h.className = 'pv-news-title';
+        h.textContent = item.title || 'Без заголовка';
+        card.appendChild(h);
+
+        const meta = document.createElement('div');
+        meta.className = 'pv-news-meta';
+        meta.style.color = accent;
+        meta.textContent = [item.tag, item.date].filter(Boolean).join('   ·   ');
+        card.appendChild(meta);
+
+        const body = document.createElement('div');
+        body.className = 'pv-news-text';
+        body.textContent = item.text || '';
+        card.appendChild(body);
+
+        box.appendChild(card);
+    }
+}
+
+/** Читает новости из формы. */
+function collectNewsItems() {
+    const box = $('lcNewsItems');
+    if (!box) return [];
+
+    const items = [];
+    for (const row of box.querySelectorAll('[data-role="news-item"]')) {
+        const item = collectNewsFromRow(row);
+        if (item.title || item.text) {
+            items.push(item);
+        }
+    }
     return items;
 }
 
@@ -4723,11 +5021,13 @@ async function saveLauncher() {
         enabled: $('lcEnabled').checked,
         title: $('lcTitle').value.trim(),
         description: $('lcDescription').value.trim(),
+        showSubtitle: $('lcShowSubtitle').checked,
         logoUrl: $('lcLogoUrl').value.trim(),
         backgroundUrl: $('lcBackgroundUrl').value.trim(),
         accentColor: $('lcAccent').value.trim() || '#3fb950',
         defaultName: $('lcDefaultName').value.trim(),
         news: $('lcNews').value,
+        newsItems: collectNewsItems(),
         websiteUrl: $('lcWebsiteUrl').value.trim(),
         communityUrl: $('lcCommunityUrl').value.trim(),
         extraArguments: $('lcExtraArguments').value.trim(),
@@ -5232,10 +5532,6 @@ $('jobCancelX').addEventListener('click', () => $('jobModal').classList.remove('
 $('launcherSave')?.addEventListener('click', saveLauncher);
 $('launcherBuild')?.addEventListener('click', buildLauncher);
 $('launcherGetTemplate')?.addEventListener('click', downloadLauncherTemplate);
-$('launcherExport')?.addEventListener('click', () => {
-    // Файл отдаёт панель; скачиваем как launcher.json для сайта админа.
-    window.location.href = '/api/launcher/export';
-});
 $('launcherReportsReload')?.addEventListener('click', loadLauncherReports);
 $('lcShopAdd')?.addEventListener('click', () => {
     const box = $('lcShopItems');
@@ -5244,9 +5540,48 @@ $('lcShopAdd')?.addEventListener('click', () => {
     if (!box.querySelector('[data-role="shop-item"]')) clearChildren(box);
     box.appendChild(shopItemRow({}));
 });
+$('lcNewsAdd')?.addEventListener('click', () => {
+    const box = $('lcNewsItems');
+    if (!box) return;
+    // Убираем заглушку «новостей нет».
+    if (!box.querySelector('[data-role="news-item"]')) clearChildren(box);
+    const row = newsItemRow({ pinned: false, enabled: true });
+    box.appendChild(row);
+    refreshNewsEditor();
+    row.querySelector('[data-role="title"]')?.focus();
+});
 $('lcEnabled')?.addEventListener('change', () => {
     $('launcherBody')?.classList.toggle('hidden', !$('lcEnabled').checked);
+    $('launcherNewsCard')?.classList.toggle('hidden', !$('lcEnabled').checked);
 });
+
+// Смена акцента обновляет предпросмотр новостей.
+$('lcAccent')?.addEventListener('input', refreshNewsPreview);
+
+// Быстрый переход к карточке новостей и обратно (раздел длинный).
+function scrollToLauncherCard(id) {
+    const card = document.getElementById(id);
+    if (!card) return;
+
+    // Ищем ближайший прокручиваемый контейнер (в панели это .content).
+    let host = card.parentElement;
+    while (host && host.scrollHeight <= host.clientHeight + 5) {
+        host = host.parentElement;
+    }
+
+    if (!host) {
+        card.scrollIntoView({ block: 'start', behavior: 'smooth' });
+        return;
+    }
+
+    host.scrollTo({
+        top: host.scrollTop + card.getBoundingClientRect().top - host.getBoundingClientRect().top - 8,
+        behavior: 'smooth'
+    });
+}
+
+$('lcJumpNews')?.addEventListener('click', () => scrollToLauncherCard('launcherNewsCard'));
+$('lcJumpTop')?.addEventListener('click', () => scrollToLauncherCard('view-launcher'));
 
 // Графический конструктор лаунчера (отдельный модуль).
 LauncherDesigner.bind();
@@ -5305,12 +5640,12 @@ function factTile(key, value, mono, opts = {}) {
         const open = document.createElement('button');
         open.type = 'button';
         open.className = 'pm-fact-open';
-        open.title = 'Открыть в проводнике';
-        open.setAttribute('aria-label', 'Открыть в проводнике');
+        open.title = 'Открыть папку в браузере';
+        open.setAttribute('aria-label', 'Открыть папку в браузере');
         open.innerHTML = '<span class="i-folder" aria-hidden="true"></span>';
         open.addEventListener('click', (event) => {
             event.stopPropagation();
-            openInExplorer(opts.path, open);
+            openPathInBrowser(opts.path, open);
         });
         row.appendChild(open);
     }
@@ -5319,16 +5654,22 @@ function factTile(key, value, mono, opts = {}) {
     return cell;
 }
 
-/** Открывает путь в файловом менеджере (через панель, работает и в режиме службы). */
-async function openInExplorer(path, button) {
+/**
+ * Показывает папку в браузерном обозревателе панели. В отличие от проводника
+ * на машине сервера это работает и при внешнем доступе к панели.
+ */
+function openPathInBrowser(path, button) {
     if (button) button.disabled = true;
+
     try {
-        await App.api('/system/open-folder', {
-            method: 'POST',
-            body: { path, serverId: App.currentServerId }
-        });
-    } catch (error) {
-        App.toast('Не удалось открыть папку', error.message, 'error', 7000);
+        if (typeof FolderPicker === 'undefined') {
+            App.toast('Просмотр папки', 'Файловый обозреватель недоступен.', 'error', 7000);
+            return;
+        }
+
+        // Путь может быть файлом (метка — путь, а не каталог): показываем
+        // папку, в которой он лежит.
+        FolderPicker.open(null, { mode: 'reveal', initialPath: path });
     } finally {
         if (button) button.disabled = false;
     }
@@ -5940,6 +6281,11 @@ async function loadSettings() {
         $('setAllowRemote').checked = !!global.web.allowRemote;
         $('setOpenBrowser').checked = !!global.web.openBrowserOnStart;
 
+        // Просмотр всего диска — владельческая настройка: остальным не показываем.
+        $('setAllowBrowse').checked = !!global.system?.allowFileSystemBrowse;
+        $('setAllowBrowseRow')?.classList.toggle('hidden', !sessionIsOwner);
+        $('setAllowBrowseHint')?.classList.toggle('hidden', !sessionIsOwner);
+
         $('setConsoleLines').value = global.logging.maxConsoleLines;
         fillSelect('setLogLevel', ['Debug', 'Information', 'Warning', 'Error'], global.logging.minimumLevel);
         $('setLogRetention').value = global.logging.logRetentionDays;
@@ -6069,6 +6415,18 @@ async function saveAllSettings() {
         method: 'PUT',
         body: { web, auth, logging, defaultServerId: currentServerId }
     });
+
+    // Системные настройки панели (просмотр диска) сохраняет только владелец.
+    if (sessionIsOwner) {
+        try {
+            await api('/system/settings', {
+                method: 'PUT',
+                body: { allowFileSystemBrowse: $('setAllowBrowse')?.checked === true }
+            });
+        } catch (error) {
+            toast('Настройка просмотра диска не сохранена', error.message, 'warn');
+        }
+    }
 
     // Каталог SteamCMD сохраняется отдельно: он общий для панели.
     try {
@@ -6212,6 +6570,14 @@ async function loadSecurity() {
 
         setText('secBind', data.web.allowRemote ? '0.0.0.0 (сеть)' : data.web.bindAddress);
         setText('secPaths', serverData.server.allowDirectoryOutsideBase ? 'без ограничения папки' : 'внутри базовой папки');
+
+        // Просмотр файлов в браузере: ограничен или открыт весь диск.
+        const browseTag = $('secBrowse');
+        if (browseTag) {
+            const open = data.system?.allowFileSystemBrowse === true;
+            browseTag.textContent = open ? 'весь диск (владелец)' : 'только папки сервера';
+            browseTag.className = 'tag ' + (open ? 'off' : 'on');
+        }
 
         const user = await api('/auth/status').catch(() => null);
         if (user?.owner || user?.user) {

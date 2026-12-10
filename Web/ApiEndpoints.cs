@@ -280,6 +280,7 @@ public static class ApiEndpoints
                 web = snapshot.Web,
                 auth = new { snapshot.Auth.Enabled, snapshot.Auth.Username, snapshot.Auth.SessionHours, snapshot.Auth.OwnerName, snapshot.Auth.OwnerCreatedAt },
                 logging = snapshot.Logging,
+                system = snapshot.System,
                 defaultServerId = snapshot.DefaultServerId,
                 servers,
                 paths = new
@@ -323,6 +324,39 @@ public static class ApiEndpoints
                 restartRequired = request.Web is not null,
                 settings = settings.Snapshot().Web
             });
+        });
+
+        // Системные настройки панели (просмотр диска, автозапуск трея, ярлык).
+        // Меняет только владелец: они общие для всей панели.
+        api.MapPut("/system/settings", (SystemSettingsUpdate request, SettingsStore settings,
+            SessionTokens tokens, AuditLog audit, HttpContext ctx) =>
+        {
+            if (!IsOwnerRequest(settings, tokens, ctx, out _))
+            {
+                return Results.Forbid();
+            }
+
+            settings.Update(s =>
+            {
+                if (request.AllowFileSystemBrowse is not null)
+                {
+                    s.System.AllowFileSystemBrowse = request.AllowFileSystemBrowse.Value;
+                }
+
+                if (request.TrayAutostart is not null)
+                {
+                    s.System.TrayAutostart = request.TrayAutostart.Value;
+                }
+
+                if (request.DesktopShortcut is not null)
+                {
+                    s.System.DesktopShortcut = request.DesktopShortcut.Value;
+                }
+            });
+
+            audit.Write(Actor(ctx), "system.settings", null, null);
+
+            return Results.Ok(new { ok = true, system = settings.Snapshot().System });
         });
 
         api.MapGet("/settings/export", (SettingsStore settings) =>
@@ -682,9 +716,56 @@ public static class ApiEndpoints
             return Results.Ok(new { ok = true, enabled = request.Enabled });
         });
 
-        // Выбор папки системным диалогом. Нужен и при первом запуске, и в настройках.
-        api.MapPost("/system/pick-folder", (PickFolderRequest? request) =>
+        // Просмотр папок для выбора прямо в браузере: работает и в режиме службы.
+        // Показывать разрешено только папки серверов и данные панели. Весь диск
+        // доступен лишь владельцу и только при включённой настройке — иначе
+        // угнанная учётная запись свободно ходила бы по компьютеру.
+        api.MapGet("/system/browse", (string? path, SettingsStore settings, SessionTokens tokens, HttpContext ctx) =>
         {
+            if (CanBrowseWholeDisk(settings, tokens, ctx))
+            {
+                return Results.Ok(DirectoryBrowser.Browse(path));
+            }
+
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                return Results.Ok(DirectoryBrowser.WithRoots(FileSystemScope.Roots(settings.Current)));
+            }
+
+            if (!FileSystemScope.IsAllowed(settings.Current, path))
+            {
+                return Results.Ok(DirectoryBrowser.WithRoots(FileSystemScope.Roots(settings.Current),
+                    "Доступны только папки серверов и данные панели."));
+            }
+
+            var result = DirectoryBrowser.Browse(path);
+
+            // Каталога может не быть — DirectoryBrowser поднимается к родителю.
+            // Убеждаемся, что и он остался в разрешённой области.
+            if (!FileSystemScope.IsAllowed(settings.Current, result.Path))
+            {
+                return Results.Ok(DirectoryBrowser.WithRoots(FileSystemScope.Roots(settings.Current),
+                    "Доступны только папки серверов и данные панели."));
+            }
+
+            return Results.Ok(result);
+        });
+
+        // Выбор папки системным диалогом. Нужен и при первом запуске, и в настройках.
+        // Системный диалог открывается на машине панели, поэтому доступен только
+        // владельцу: остальным — выбор папки прямо в браузере.
+        api.MapPost("/system/pick-folder", (PickFolderRequest? request, SettingsStore settings,
+            SessionTokens tokens, HttpContext ctx) =>
+        {
+            if (!IsOwnerRequest(settings, tokens, ctx, out _))
+            {
+                return Results.Ok(new
+                {
+                    ok = false,
+                    error = "Системный диалог доступен только владельцу. Используйте выбор папки в браузере."
+                });
+            }
+
             var title = string.IsNullOrWhiteSpace(request?.Title)
                 ? "Выберите папку"
                 : request!.Title!.Trim();
@@ -704,40 +785,19 @@ public static class ApiEndpoints
             return Results.Ok(new { ok = false, error = result.Error });
         });
 
-        // Просмотр папок для выбора прямо в браузере: работает и в режиме службы.
-        api.MapGet("/system/browse", (string? path) => Results.Ok(DirectoryBrowser.Browse(path)));
-
-        // Открыть папку в проводнике Windows. Путь сверяем с известными
-        // каталогами сервера и панели: произвольный путь открывать нельзя
-        // (иначе через панель можно было бы показать на сервере что угодно).
-        api.MapPost("/system/open-folder", (OpenFolderRequest? request,
-            ServerRegistry registry, AuditLog audit, HttpContext ctx) =>
+        // Создание папки из окна выбора: только внутри разрешённых каталогов.
+        api.MapPost("/system/mkdir", (MakeDirRequest? request, SettingsStore settings,
+            SessionTokens tokens, HttpContext ctx) =>
         {
-            var requested = (request?.Path ?? "").Trim();
-            if (requested.Length == 0)
+            if (!CanBrowseWholeDisk(settings, tokens, ctx) &&
+                !FileSystemScope.IsAllowed(settings.Current, request?.Parent ?? ""))
             {
-                return Results.BadRequest(new { error = "Не указан путь." });
+                return Results.BadRequest(new
+                {
+                    error = "Создавать папки можно только в папках серверов и данных панели."
+                });
             }
 
-            if (!IsOpenablePath(request?.ServerId, requested, registry))
-            {
-                return Results.BadRequest(new { error = "Этот путь открывать нельзя." });
-            }
-
-            var result = ExplorerLauncher.OpenFolder(requested);
-
-            if (!result.Ok)
-            {
-                return Results.BadRequest(new { error = result.Error ?? "Не удалось открыть папку." });
-            }
-
-            audit.Write(Actor(ctx), "system.open-folder", requested, null);
-            return Results.Ok(new { ok = true });
-        });
-
-        // Создание папки из окна выбора.
-        api.MapPost("/system/mkdir", (MakeDirRequest? request) =>
-        {
             var result = DirectoryBrowser.CreateDirectory(request?.Parent, request?.Name);
 
             return result.Ok
@@ -1212,6 +1272,23 @@ public static class ApiEndpoints
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
+    /// <summary>
+    /// Разрешён ли показ всей файловой системы. Открывать весь диск может
+    /// только владелец и только при включённой настройке; на первом запуске
+    /// (владельца ещё нет) просмотр нужен, чтобы выбрать папку сервера.
+    /// </summary>
+    private static bool CanBrowseWholeDisk(SettingsStore settings, SessionTokens tokens, HttpContext ctx)
+    {
+        var auth = settings.Current.Auth;
+
+        if (string.IsNullOrWhiteSpace(auth.PasswordHash) || !auth.OwnerCreated)
+        {
+            return true;
+        }
+
+        return settings.Current.System.AllowFileSystemBrowse && IsOwnerRequest(settings, tokens, ctx, out _);
+    }
+
     /// <summary>Проверяет, что запрос идёт от владельца панели.</summary>
     private static bool IsOwnerRequest(SettingsStore settings, SessionTokens tokens, HttpContext ctx, out string user)
     {
@@ -1510,6 +1587,7 @@ public static class ApiEndpoints
 
         return false;
     }
+
     private static string? Remote(HttpContext ctx) => ctx.Connection.RemoteIpAddress?.ToString();
 
     public sealed record ServerCreateRequest(string? Name, string? Id, int? Port, string? Color, string? Directory, string? Map);
@@ -1517,6 +1595,7 @@ public static class ApiEndpoints
         BackupSettings? Backups, List<ConfigFileEntry>? ConfigFiles);
     public sealed record ProfilePatch(string? Name, bool? Enabled, string? Color);
     public sealed record GlobalSettingsUpdate(WebSettings? Web, LoggingSettings? Logging, AuthPatch? Auth, string? DefaultServerId);
+    public sealed record SystemSettingsUpdate(bool? AllowFileSystemBrowse, bool? TrayAutostart, bool? DesktopShortcut);
     public sealed record AuthPatch(bool Enabled, string? Username, int SessionHours);
     public sealed record ServiceActionRequest(string? Arguments);
     public sealed record LoginRequest(string? Username, string? Password);

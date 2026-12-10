@@ -36,7 +36,29 @@ public static class LauncherService
             version = 2,
             title = string.IsNullOrWhiteSpace(shared.Title) ? "DayZ Pulse" : shared.Title,
             description = shared.Description,
+            showSubtitle = shared.ShowSubtitle,
             news = shared.News,
+
+            // Лента новостей тянется с панели онлайн, чтобы правки в панели
+            // сразу видели игроки — без пересборки exe. Этот адрес — резервный.
+            newsUrl = string.IsNullOrWhiteSpace(shared.TelemetryBaseUrl)
+                ? $"{(string.IsNullOrWhiteSpace(baseUrl) ? "http://127.0.0.1" : baseUrl.TrimEnd('/'))}/launcher/news"
+                : $"{shared.TelemetryBaseUrl.TrimEnd('/')}/launcher/news",
+
+            newsItems = shared.NewsItems
+                .Where(n => n.Enabled)
+                .OrderByDescending(n => n.Pinned)
+                .ThenByDescending(n => n.CreatedAt)
+                .Select(n => new
+                {
+                    title = n.Title,
+                    text = n.Text,
+                    date = n.Date,
+                    tag = n.Tag,
+                    image = n.Image,
+                    pinned = n.Pinned
+                })
+                .ToArray(),
 
             links = new
             {

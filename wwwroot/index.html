@@ -1078,10 +1078,21 @@
       <!-- Настройки копий: сюда перенесены из «Настроек» (это про копии). -->
       <div class="card hidden" id="backup-tab-settings">
         <h2><span class="ic">⚙</span>Настройки резервного копирования</h2>
+        <div class="help" style="margin-bottom:12px">
+          Копии <b>по расписанию</b> и автосохранение мира создаются, только если
+          включено ниже. Кнопка «Создать копию» работает всегда.
+        </div>
+        <label class="check" style="margin-bottom:14px">
+          <input type="checkbox" id="setBackupEnabled"> Резервное копирование включено (по расписанию и автосохранение мира)
+        </label>
         <div class="form-grid">
           <div class="field">
-            <label for="setRetention">Хранить копий</label>
+            <label for="setRetention">Хранить копий сервера</label>
             <input type="number" id="setRetention" min="1" max="500">
+          </div>
+          <div class="field">
+            <label for="setWorldRetention">Хранить копий мира</label>
+            <input type="number" id="setWorldRetention" min="1" max="500">
           </div>
           <div class="field">
             <label for="setCompression">Уровень сжатия</label>
@@ -1188,8 +1199,8 @@
       <div class="card">
         <div class="qc-head">
           <h2><span class="ic">🚀</span>Клиентский лаунчер</h2>
+          <button class="btn ghost sm" id="lcJumpNews" type="button" title="Перейти к новостям">📰 Новости</button>
           <button class="btn ghost sm" id="launcherDesigner" type="button">🎨 Конструктор</button>
-          <button class="btn ghost sm" id="launcherExport" type="button">Скачать launcher.json</button>
           <button class="btn ghost sm" id="launcherGetTemplate" type="button">Скачать лаунчер</button>
           <button class="btn primary sm" id="launcherBuild" type="button">Собрать лаунчер</button>
           <button class="btn primary sm" id="launcherSave" type="button">Сохранить</button>
@@ -1216,9 +1227,9 @@
               <input type="text" id="lcTitle" maxlength="80" placeholder="DayZ Pulse">
               <span class="help">Название проекта/сети в шапке лаунчера.</span>
             </label>
-            <label class="field"><span>Подзаголовок</span>
+            <label class="field"><span>Подзаголовок (необязательно)</span>
               <input type="text" id="lcDescription" maxlength="160">
-              <span class="help">Короткое описание под названием.</span>
+              <span class="help">Короткое описание под названием проекта.</span>
             </label>
             <label class="field"><span>Логотип (URL)</span>
               <input type="text" id="lcLogoUrl" spellcheck="false" placeholder="https://...">
@@ -1250,9 +1261,17 @@
             </label>
           </div>
 
-          <label class="field" style="margin-top:14px"><span>Новости (Markdown)</span>
-            <textarea id="lcNews" class="small-area" rows="4"></textarea>
-            <span class="help">Показываются на главной лаунчера. Поддерживается разметка.</span>
+          <label class="sw-row" style="margin:4px 0 2px">
+            <span>Показывать подзаголовок в лаунчере</span>
+            <span class="sw"><input type="checkbox" id="lcShowSubtitle"><span></span></span>
+          </label>
+          <div class="help" style="margin:0 0 12px">
+            По умолчанию подзаголовок скрыт — в шапке остаётся только название проекта.
+          </div>
+
+          <label class="field" style="margin-top:14px"><span>Новости (Markdown, устаревшее)</span>
+            <textarea id="lcNews" class="small-area" rows="3"></textarea>
+            <span class="help">Старое поле. Если заполнена лента новостей (карточка ниже), показывается она.</span>
           </label>
 
           <div class="adv-group" style="margin-top:18px">Проверки (общие)</div>
@@ -1349,6 +1368,31 @@
             Отметьте серверы, которые игрок увидит в списке. Адрес, пароль и моды — у каждого свои.
           </div>
           <div id="launcherServers"></div>
+        </div>
+      </div>
+
+      <div class="card" id="launcherNewsCard" style="margin-top:16px">
+        <div class="qc-head">
+          <h2><span class="ic">📰</span>Новости лаунчера</h2>
+          <span class="muted" id="lcNewsCount" style="font-size:12px">новостей нет</span>
+          <button class="btn ghost sm" id="lcJumpTop" type="button" title="К настройкам лаунчера">↑ К настройкам</button>
+          <button class="btn ghost sm" id="lcNewsAdd" type="button">+ Новость</button>
+        </div>
+        <div class="help" style="margin-bottom:14px">
+          Лента новостей в клиентском лаунчере: заголовок, дата, метка и текст.
+          Закреплённая новость показывается первой с акцентной рамкой. Лента отдаётся
+          лаунчеру <b>онлайн</b> — правки видны игрокам сразу, без пересборки exe.
+        </div>
+
+        <div class="news-editor">
+          <div class="news-editor-list">
+            <div id="lcNewsItems" class="news-list"></div>
+          </div>
+
+          <div class="news-editor-preview">
+            <div class="news-preview-cap">Предпросмотр · как увидит игрок</div>
+            <div class="pv-window" id="lcNewsPreview"></div>
+          </div>
         </div>
       </div>
 
@@ -1482,11 +1526,17 @@
             <label class="check"><input type="checkbox" id="setAllowRemote"> Разрешить доступ из локальной сети</label>
             <label class="check"><input type="checkbox" id="setOpenBrowser"> Открывать браузер при старте панели</label>
             <label class="check"><input type="checkbox" id="setAutostart"> Автозапуск панели при входе в систему</label>
+            <label class="check" id="setAllowBrowseRow"><input type="checkbox" id="setAllowBrowse"> Разрешить просмотр всего диска в выборе папки</label>
           </div>
           <div class="help" style="margin-bottom:12px">
             Доступ из локальной сети открывает панель на этом компьютере по адресу в сети.
             Панель передаёт данные без шифрования, поэтому для доступа извне
             сети используйте защищённый туннель (HTTPS) или VPN.
+          </div>
+          <div class="help" style="margin-bottom:12px" id="setAllowBrowseHint">
+            По умолчанию выбор папки показывает только папки серверов и данные панели.
+            Включайте это только для себя: при угоне учётной записи владельца
+            через панель можно будет просматривать весь компьютер.
           </div>
 
           <!-- Пути панели: относятся к самой панели, а не к серверу. -->
@@ -1632,6 +1682,8 @@
               <td class="muted">По умолчанию панель доступна только с этого компьютера</td></tr>
           <tr><td>Права на файлы</td><td><span class="tag" id="secPaths">внутри базовой папки</span></td>
               <td class="muted">Доступ к файлам ограничен базовой папкой сервера</td></tr>
+          <tr><td>Просмотр файлов в браузере</td><td><span class="tag on" id="secBrowse">только папки сервера</span></td>
+              <td class="muted">Выбор папки показывает лишь папки серверов и данные панели, а не весь диск</td></tr>
           </tbody>
         </table>
       </div>

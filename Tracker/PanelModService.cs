@@ -263,7 +263,19 @@ public sealed class PanelModService
 
         foreach (var (folder, source) in sources)
         {
-            SyncDirectory(source, Path.Combine(target, folder));
+            var folderTarget = Path.Combine(target, folder);
+
+            // Полностью очищаем прежние аддоны: в Addons могли остаться PBO
+            // прошлых сборок (DayZPulseCore.pbo, DayZPulseAntiCheat.pbo рядом с
+            // новым единым DayZPulse.pbo). Движок грузит все PBO из Addons —
+            // лишние привели бы к двойной компиляции модуля и дублям строк.
+            var addons = Path.Combine(folderTarget, "Addons");
+            if (Directory.Exists(addons))
+            {
+                try { Directory.Delete(addons, recursive: true); } catch { /* занят */ }
+            }
+
+            SyncDirectory(source, folderTarget);
 
             // Ключи подписи (.bikey) — в keys сервера.
             foreach (var key in Directory.GetFiles(source, "*.bikey", SearchOption.AllDirectories))

@@ -8,9 +8,10 @@
 const LauncherDesigner = (() => {
     // Каталог блоков — совпадает с LauncherBlockCatalog в панели/лаунчере.
     const CATALOG = [
-        { type: 'header',     title: 'Шапка',              icon: '▤',  w: 940, h: 56 },
-        { type: 'serverList', title: 'Список серверов',    icon: '🖧', w: 940, h: 480 },
-        { type: 'news',       title: 'Новости',            icon: '📰', w: 460, h: 260 },
+        { type: 'header',     title: 'Шапка (устарела)',   icon: '▤',  w: 940, h: 56 },
+        { type: 'hero',       title: 'Карточка сервера',   icon: '🎮', w: 940, h: 196 },
+        { type: 'serverList', title: 'Список серверов',    icon: '🖧', w: 940, h: 400 },
+        { type: 'news',       title: 'Новости',            icon: '📰', w: 940, h: 400 },
         { type: 'shop',       title: 'Магазин',            icon: '🛒', w: 940, h: 480 },
         { type: 'support',    title: 'Поддержка',          icon: '☎',  w: 940, h: 420 },
         { type: 'checks',     title: 'Обновление файлов',  icon: '⭳',  w: 940, h: 420 },
@@ -766,6 +767,16 @@ const LauncherDesigner = (() => {
                 node.innerHTML =
                     `<div class="pv-h">${esc(p.title || 'СЕРВЕРЫ СООБЩЕСТВА')}</div>` +
                     (rows || '<div class="pv-empty">Серверов нет</div>');
+                break;
+            }
+
+            case 'hero': {
+                const first = servers[0] ?? {};
+                node.innerHTML =
+                    `<div class="pv-hero-kicker">● ВЫБРАННЫЙ СЕРВЕР</div>` +
+                    `<div class="pv-hero-title">${esc(first.name || 'Название сервера')}</div>` +
+                    `<div class="pv-hero-sub">${esc(first.description || 'Описание сервера')}</div>` +
+                    `<div class="pv-hero-play">▶ ИГРАТЬ</div>`;
                 break;
             }
 

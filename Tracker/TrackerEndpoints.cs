@@ -146,6 +146,43 @@ public static class TrackerEndpoints
             return Results.Ok(new { ok = true, stored = added });
         });
 
+        // Публичная (по токену лаунчера) лента новостей и оформления. Игрок
+        // получает свежие новости из панели, не пересобирая exe. Ответ кешируем
+        // на минуту: клиентов много, а новости меняются редко.
+        app.MapGet("/launcher/news", (SettingsStore store, HttpContext context) =>
+        {
+            var settings = store.Current.Launcher;
+
+            var news = (settings?.NewsItems ?? [])
+                .Where(n => n.Enabled)
+                .OrderByDescending(n => n.Pinned)
+                .ThenByDescending(n => n.CreatedAt)
+                .Select(n => new
+                {
+                    title = n.Title,
+                    text = n.Text,
+                    date = n.Date,
+                    tag = n.Tag,
+                    image = n.Image,
+                    pinned = n.Pinned
+                })
+                .ToArray();
+
+            context.Response.Headers.CacheControl = "public, max-age=60";
+
+            return Results.Ok(new
+            {
+                title = settings?.Title ?? "DayZ Pulse",
+                description = settings?.Description ?? "",
+                showSubtitle = settings?.ShowSubtitle ?? false,
+                accent = string.IsNullOrWhiteSpace(settings?.AccentColor) ? "#3fb950" : settings!.AccentColor,
+                background = settings?.BackgroundUrl ?? "",
+                logo = settings?.LogoUrl ?? "",
+                news,
+                updated = DateTimeOffset.UtcNow
+            });
+        });
+
         // ================================================= со стороны панели (сессия)
 
         var api = app.MapGroup("/api").RequireRateLimiting("api");
@@ -826,15 +863,6 @@ public static class TrackerEndpoints
             return Results.Ok(LauncherService.Describe(store.Current));
         });
 
-        // Готовый launcher.json (скачивается файлом).
-        api.MapGet("/launcher/export", (SettingsStore store) =>
-        {
-            var baseUrl = $"http://127.0.0.1:{store.EffectiveWeb.Port}";
-            var json = Json.Serialize(LauncherService.Build(store.Current, baseUrl));
-            return Results.File(System.Text.Encoding.UTF8.GetBytes(json),
-                "application/json", "launcher.json");
-        });
-
         // Есть ли эталонный лаунчер для сборки (иначе кнопка неактивна).
         api.MapGet("/launcher/build", (SettingsStore store, LauncherBuildService build) =>
         {
@@ -914,17 +942,6 @@ public static class TrackerEndpoints
             audit.Write(Actor(ctx), "launcher.save", serverId, null);
 
             return Results.Ok(LauncherService.Describe(store.Current));
-        });
-
-        // Готовый launcher.json для сайта админа (скачивается файлом).
-        api.MapGet("/servers/{serverId}/launcher/export", (string serverId, ServerRegistry registry,
-            SettingsStore settings) =>
-        {
-            Require(registry, serverId);
-            var baseUrl = $"http://127.0.0.1:{settings.EffectiveWeb.Port}";
-            var json = Infrastructure.Json.Serialize(LauncherService.Build(settings.Current, baseUrl));
-            return Results.File(System.Text.Encoding.UTF8.GetBytes(json),
-                "application/json", "launcher.json");
         });
 
         // Отчёты лаунчера (кто и когда заходил, моды, система, проверки).

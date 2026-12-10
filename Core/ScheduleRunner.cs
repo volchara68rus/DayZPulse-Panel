@@ -365,6 +365,15 @@ public sealed class ScheduleRunner
                     break;
 
                 case "backup":
+                    // Автоматический запуск по расписанию уважает общий
+                    // выключатель копий; ручная кнопка его игнорирует.
+                    if (!_profile.Backups.Enabled)
+                    {
+                        message = "Резервное копирование отключено в настройках.";
+                        success = false;
+                        break;
+                    }
+
                     var result = await _backups.CreateAsync($"schedule:{job.Name}", cancellationToken);
                     success = result.Success;
                     message = result.Message;

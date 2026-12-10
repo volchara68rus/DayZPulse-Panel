@@ -31,7 +31,8 @@ public sealed class ServerRuntime
         // сервер остановлен. Ошибку не валим — просто пишем в консоль сервера.
         Supervisor.PrepareForStart = async ct =>
         {
-            if (!Profile.Backups.WorldBackupOnStart)
+            // Общий выключатель копий распространяется и на автосохранение мира.
+            if (!Profile.Backups.Enabled || !Profile.Backups.WorldBackupOnStart)
             {
                 return;
             }

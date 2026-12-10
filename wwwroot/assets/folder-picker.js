@@ -24,7 +24,7 @@ const FolderPicker = (() => {
 
     /** Открывает окно выбора папки и пишет результат в поле с указанным id. */
     function open(inputId, options = {}) {
-        targetId = inputId;
+        targetId = inputId || null;
         onPicked = options.onPicked ?? null;
 
         const modal = $('folderModal');
@@ -33,7 +33,14 @@ const FolderPicker = (() => {
             return nativeFallback();
         }
 
-        const start = ($(inputId)?.value ?? '').trim();
+        // Режим просмотра: папку не выбираем, только смотрим содержимое.
+        // Так кнопка «папка» на карточке путей работает и при внешнем доступе,
+        // где проводник на машине сервера не виден.
+        const reveal = options.mode === 'reveal';
+        $('folderChoose')?.classList.toggle('hidden', reveal);
+        setText('folderTitle', reveal ? 'Просмотр папки' : 'Выбор папки');
+
+        const start = (options.initialPath ?? $(inputId)?.value ?? '').trim();
         modal.classList.add('open');
         hideError();
         current = '';

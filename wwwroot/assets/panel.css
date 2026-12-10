@@ -1666,4 +1666,68 @@ input.locked, input[readonly].locked{
 .pv-btn{display:inline-block;background:#3fb950;color:#04150a;font-weight:800;font-size:12px;
   border-radius:8px;padding:9px 18px}
 .pv-image-empty{color:var(--txt-3);font-size:12px;display:grid;place-items:center;height:100%}
+/* Предпросмотр hero-карточки в конструкторе. */
+.pv-block.pv-hero{background:linear-gradient(120deg,rgba(63,185,80,.16),rgba(255,255,255,.02));
+  border:1px solid rgba(63,185,80,.34);border-radius:16px;padding:20px 24px}
+.pv-hero-kicker{font-size:9.5px;font-weight:800;letter-spacing:1.4px;color:#4dd0a6;margin-bottom:10px}
+.pv-hero-title{font-size:24px;font-weight:800;letter-spacing:-.5px;margin-bottom:6px}
+.pv-hero-sub{font-size:12.5px;color:var(--txt-2);margin-bottom:16px}
+.pv-hero-play{position:absolute;right:24px;top:50%;transform:translateY(-50%);
+  background:linear-gradient(180deg,#5ef0b0,#2ec98a);color:#04150a;font-weight:800;font-size:14px;
+  border-radius:12px;padding:16px 30px;box-shadow:0 10px 30px rgba(77,224,166,.4)}
 .pv-block img{width:100%;height:100%;object-fit:cover}
+
+/* ============================================================
+   РЕДАКТОР НОВОСТЕЙ (раздел «Лаунчер»)
+   ============================================================ */
+.news-editor{display:grid;grid-template-columns:1fr 380px;gap:16px;align-items:start}
+@media (max-width:1180px){.news-editor{grid-template-columns:1fr}}
+
+.news-editor-toolbar{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+.news-list{display:flex;flex-direction:column;gap:10px}
+
+.news-item{border:1px solid var(--line);border-radius:var(--radius);background:#0f1620;overflow:hidden}
+.news-item-head{display:flex;align-items:center;gap:8px;padding:8px 10px;background:#121a24;
+  border-bottom:1px solid var(--line)}
+.news-item.collapsed .news-item-head{border-bottom-color:transparent}
+.news-item.collapsed .news-item-body{display:none}
+
+.news-toggle{width:20px;height:20px;flex:0 0 20px;border-radius:6px;border:1px solid transparent;
+  background:transparent;color:var(--txt-3);cursor:pointer;font-size:11px;line-height:1;padding:0}
+.news-toggle:hover{background:#1e2833;color:var(--txt)}
+
+.news-item-title{flex:1;min-width:0;background:transparent;border:1px solid transparent;border-radius:7px;
+  padding:5px 8px;color:var(--txt);font:inherit;font-size:13.5px;font-weight:700}
+.news-item-title:hover{border-color:var(--line)}
+.news-item-title:focus{outline:none;border-color:var(--acc);background:#0b1118}
+
+.news-badge{font-size:10.5px;font-weight:800;text-transform:uppercase;letter-spacing:.5px;
+  color:var(--acc);border:1px solid color-mix(in srgb, var(--acc) 45%, transparent);
+  background:color-mix(in srgb, var(--acc) 12%, transparent);border-radius:99px;padding:2px 8px}
+.news-badge:empty{display:none}
+.news-badge.off{color:var(--txt-3);border-color:var(--line-2);background:transparent}
+
+.news-item-actions{display:flex;gap:2px;flex:0 0 auto}
+.ibtn.sm{width:26px;height:26px;font-size:12px}
+.ibtn.danger:hover{color:#ff6b6b;border-color:#ff6b6b55}
+
+.news-item-body{padding:14px}
+.news-item-body .form-grid{margin-bottom:10px}
+
+/* Предпросмотр ленты: имитация окна лаунчера. */
+.news-editor-preview{position:sticky;top:10px}
+.news-preview-cap{font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.6px;
+  color:var(--txt-3);margin-bottom:8px}
+.pv-window{background:
+    radial-gradient(600px 300px at 10% -10%, color-mix(in srgb, var(--acc) 14%, transparent), transparent 60%),
+    #0a0d13;
+  border:1px solid var(--line);border-radius:14px;padding:16px;min-height:220px;
+  display:flex;flex-direction:column;gap:10px;max-height:520px;overflow-y:auto}
+.pv-empty2{color:var(--txt-3);font-size:12.5px;padding:24px 10px;text-align:center}
+
+.pv-news-card{background:rgba(255,255,255,.035);border:1px solid var(--line);border-radius:13px;
+  padding:14px 16px}
+.pv-news-card.pinned{box-shadow:0 0 0 1px color-mix(in srgb, var(--acc) 30%, transparent)}
+.pv-news-title{font-size:15px;font-weight:800;color:var(--txt);margin-bottom:4px}
+.pv-news-meta{font-size:9.5px;font-weight:800;text-transform:uppercase;letter-spacing:.6px;margin-bottom:8px}
+.pv-news-text{font-size:12.5px;color:var(--txt-2);line-height:1.5;white-space:pre-wrap}

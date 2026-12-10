@@ -199,8 +199,17 @@ public sealed class LauncherSharedSettings
     /// <summary>Описание/подзаголовок под названием.</summary>
     public string Description { get; set; } = "";
 
-    /// <summary>Новости в формате Markdown — показываются на главной лаунчера.</summary>
+    /// <summary>
+    /// Показывать подзаголовок (Description) под названием проекта в верхней
+    /// полосе. По умолчанию выключено: обычно достаточно одного названия.
+    /// </summary>
+    public bool ShowSubtitle { get; set; }
+
+    /// <summary>Новости в формате Markdown (старое поле, для совместимости).</summary>
     public string News { get; set; } = "";
+
+    /// <summary>Список новостей проекта: заголовок, дата, текст, картинка.</summary>
+    public List<NewsItem> NewsItems { get; set; } = [];
 
     /// <summary>Предлагать игроку собственный ник (его можно менять в лаунчере).</summary>
     public string DefaultName { get; set; } = "";
@@ -497,6 +506,13 @@ public sealed class SystemIntegrationSettings
     /// открыть панель.
     /// </summary>
     public bool DesktopShortcut { get; set; } = true;
+
+    /// <summary>
+    /// Разрешить в браузерном выборе папки просматривать всю файловую систему,
+    /// а не только папки серверов и данные панели. По умолчанию выключено:
+    /// угнанная учётная запись не должна свободно ходить по всему диску.
+    /// </summary>
+    public bool AllowFileSystemBrowse { get; set; }
 }
 
 /// <summary>
@@ -526,6 +542,36 @@ public sealed class NoteRead
 {
     public string User { get; set; } = "";
     public DateTimeOffset At { get; set; }
+}
+
+/// <summary>
+/// Новость проекта для клиентского лаунчера: заголовок, дата, текст и
+/// необязательная картинка. Хранится в настройках панели, попадает в
+/// <c>launcher.json</c> и показывается игрокам в ленте новостей.
+/// </summary>
+public sealed class NewsItem
+{
+    public string Id { get; set; } = "";
+
+    public string Title { get; set; } = "";
+    public string Text { get; set; } = "";
+
+    /// <summary>Дата новости в свободной форме («12 декабря»).</summary>
+    public string Date { get; set; } = "";
+
+    /// <summary>Метка/категория («Обновление», «Событие»).</summary>
+    public string Tag { get; set; } = "";
+
+    /// <summary>URL картинки (необязательно).</summary>
+    public string Image { get; set; } = "";
+
+    /// <summary>Закреплена наверху ленты.</summary>
+    public bool Pinned { get; set; }
+
+    /// <summary>Показывать в лаунчере.</summary>
+    public bool Enabled { get; set; } = true;
+
+    public DateTimeOffset CreatedAt { get; set; }
 }
 
 /// <summary>Учётная запись администратора панели с ограниченными правами.</summary>

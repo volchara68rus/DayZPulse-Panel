@@ -26,9 +26,6 @@ public sealed class AuthenticationMiddleware
         "/api/setup/port",
         "/api/setup/steam",
         "/api/setup/steam/install",
-        "/api/system/pick-folder",
-        "/api/system/browse",
-        "/api/system/mkdir",
         "/favicon.ico"
     ];
 
@@ -68,6 +65,14 @@ public sealed class AuthenticationMiddleware
             return;
         }
 
+        // Машинные эндпоинты лаунчера (телеметрия, лента новостей): у них свой
+        // токен, сессия панели не нужна. Панельные /api/launcher/* — под /api.
+        if (path.StartsWith("/launcher/", StringComparison.OrdinalIgnoreCase))
+        {
+            await _next(context);
+            return;
+        }
+
         // Канал событий нужен и странице создания владельца: там сессии ещё нет.
         if (path.Equals("/ws/events", StringComparison.OrdinalIgnoreCase))
         {
@@ -97,6 +102,22 @@ public sealed class AuthenticationMiddleware
                 path.Equals("/api/setup", StringComparison.OrdinalIgnoreCase))
             {
                 await EnforceCsrfAsync(context, () => _next(context));
+                return;
+            }
+
+            // Выбор папки сервера нужен ещё до создания владельца. После этого
+            // те же адреса требуют входа (см. AnonymousPaths — их там нет).
+            if (IsSetupFileAccess(path))
+            {
+                if (CsrfService.IsSafeMethod(context.Request.Method))
+                {
+                    await _next(context);
+                }
+                else
+                {
+                    await EnforceCsrfAsync(context, () => _next(context));
+                }
+
                 return;
             }
 
@@ -267,6 +288,15 @@ public sealed class AuthenticationMiddleware
 
     private static bool IsAnonymous(string path) =>
         AnonymousPaths.Any(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Файловые операции, нужные на первом запуске (пока владельца нет):
+    /// выбор папки сервера прямо в браузере и системный диалог.
+    /// </summary>
+    private static bool IsSetupFileAccess(string path) =>
+        path.Equals("/api/system/browse", StringComparison.OrdinalIgnoreCase) ||
+        path.Equals("/api/system/mkdir", StringComparison.OrdinalIgnoreCase) ||
+        path.Equals("/api/system/pick-folder", StringComparison.OrdinalIgnoreCase);
 
     private static async Task WriteJsonErrorAsync(HttpContext context, int status, string code, string message)
     {
